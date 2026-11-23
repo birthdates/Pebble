@@ -576,6 +576,8 @@ pub async fn connect_postgres(
         }
     };
 
+    let _ = client.batch_execute("SET client_encoding TO 'UTF8';").await;
+
     let server_version = client
         .query_one("SHOW server_version", &[])
         .await

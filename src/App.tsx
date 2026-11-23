@@ -4,11 +4,17 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Activity,
   Bookmark,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock,
+  Columns3,
   Copy,
   Download,
+  Eye,
+  EyeOff,
   FileCode,
   GitFork,
   HardDrive,
@@ -23,7 +29,9 @@ import {
   Plug,
   PlugZap,
   RefreshCw,
+  Regex,
   Rows3,
+  Search,
   Settings,
   Shield,
   Square,
@@ -140,6 +148,10 @@ function formatCellValue(value: unknown): string {
   return String(value);
 }
 
+function quoteIdent(ident: string): string {
+  return `"${ident.replace(/"/g, '""')}"`;
+}
+
 export function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [savedConnections, setSavedConnections] = useState<SavedConnection[]>(
@@ -217,8 +229,27 @@ export function App() {
   const [resizingAxis, setResizingAxis] = useState<"sidebar" | "editor" | null>(null);
   const [colWidths, setColWidths] = useState<Record<string, number>>({});
   const [resizingColumn, setResizingColumn] = useState<string | null>(null);
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
+  const [headerMenu, setHeaderMenu] = useState<{
+    colName: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [showColumnsMenu, setShowColumnsMenu] = useState(false);
+  const headerMenuRef = useRef<HTMLDivElement>(null);
+  const columnsMenuRef = useRef<HTMLDivElement>(null);
   const resultsContainerRef = useRef<HTMLElement>(null);
   const [resultsViewportHeight, setResultsViewportHeight] = useState(0);
+  const [showTableFind, setShowTableFind] = useState(false);
+  const [tableFindQuery, setTableFindQuery] = useState("");
+  const [tableFindRegex, setTableFindRegex] = useState(false);
+  const [tableFindError, setTableFindError] = useState<string | null>(null);
+  const [activeFindMatch, setActiveFindMatch] = useState<{
+    rowIndex: number;
+    colIndex: number;
+  } | null>(null);
+  const tableFindInputRef = useRef<HTMLInputElement>(null);
+  const activeFindCellRef = useRef<HTMLTableCellElement>(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -304,7 +335,8 @@ export function App() {
     event.target.value = "";
     if (!file) return;
     try {
-      const content = await file.text();
+      const buffer = await file.arrayBuffer();
+      const content = new TextDecoder("utf-8").decode(buffer);
       setSql(content);
       setActiveTable(null);
       setPrimaryKeyColumns([]);
@@ -322,11 +354,40 @@ export function App() {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "o") {
         event.preventDefault();
         triggerOpenScriptFile();
+        return;
+      }
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest(".cm-editor")) {
+          return;
+        }
+        if (columns.length > 0 && activeViewTab === "results") {
+          event.preventDefault();
+          setShowTableFind(true);
+          window.requestAnimationFrame(() => {
+            tableFindInputRef.current?.focus();
+            tableFindInputRef.current?.select();
+          });
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [triggerOpenScriptFile]);
+  }, [triggerOpenScriptFile, columns.length, activeViewTab]);
+
+  useEffect(() => {
+    if (activeFindMatch && activeFindCellRef.current) {
+      activeFindCellRef.current.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+      });
+    }
+  }, [activeFindMatch]);
+
+  useEffect(() => {
+    setActiveFindMatch(null);
+  }, [rows, columns]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -367,6 +428,39 @@ export function App() {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    if (!headerMenu && !showColumnsMenu) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        headerMenu &&
+        headerMenuRef.current &&
+        !headerMenuRef.current.contains(target)
+      ) {
+        setHeaderMenu(null);
+      }
+      if (
+        showColumnsMenu &&
+        columnsMenuRef.current &&
+        !columnsMenuRef.current.contains(target)
+      ) {
+        setShowColumnsMenu(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setHeaderMenu(null);
+        setShowColumnsMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [headerMenu, showColumnsMenu]);
 
   const startSidebarResize = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -671,6 +765,9 @@ export function App() {
       setScriptResults([]);
       setActiveResultIndex(0);
       setColumns([]);
+      setHiddenColumns([]);
+      setHeaderMenu(null);
+      setShowColumnsMenu(false);
       setRows([]);
       setStats(null);
       setEstimatedTotalRows(null);
@@ -702,6 +799,9 @@ export function App() {
       setPage(result.page);
       setEstimatedTotalRows(result.estimatedTotalRows);
       setColumns(result.columns);
+      setHiddenColumns([]);
+      setHeaderMenu(null);
+      setShowColumnsMenu(false);
       setRows(result.rows);
       setStats(result.stats);
       setSql(
@@ -826,6 +926,9 @@ export function App() {
       ]);
       setActiveTable(null);
       setEstimatedTotalRows(null);
+      setHiddenColumns([]);
+      setHeaderMenu(null);
+      setShowColumnsMenu(false);
       setScriptResults(script.results);
       setActiveViewTab("results");
       setStats(script.stats);
@@ -940,6 +1043,65 @@ export function App() {
     }
   };
 
+  const hiddenColumnSet = new Set(hiddenColumns);
+  const visibleColumns = columns.filter((col) => !hiddenColumnSet.has(col.name));
+
+  const updateColumnVisibility = (nextHidden: string[]) => {
+    setHiddenColumns(nextHidden);
+    if (columns.length === 0) return;
+
+    const match = sql.match(
+      /^(\s*SELECT\s+)([\s\S]+?)(\s+FROM\s+(?:"(?:[^"]|"")+"|[a-zA-Z_][\w$]*)(?:\.(?:"(?:[^"]|"")+"|[a-zA-Z_][\w$]*))?[\s\S]*)$/i,
+    );
+    if (!match) return;
+
+    const rest = match[3];
+    if (/\bJOIN\b/i.test(rest)) return;
+
+    const selectClause = match[2].trim();
+    const knownColNames = new Set(columns.map((c) => c.name));
+    const knownQuotedCols = new Set(columns.map((c) => quoteIdent(c.name)));
+    const isStar = selectClause === "*";
+    const isAutoColumnList =
+      !isStar &&
+      selectClause
+        .split(",")
+        .map((part) => part.trim())
+        .every(
+          (part) => knownQuotedCols.has(part) || knownColNames.has(part),
+        );
+
+    if (!isStar && !isAutoColumnList) return;
+
+    const nextHiddenSet = new Set(nextHidden);
+    const nextVisible = columns.filter((c) => !nextHiddenSet.has(c.name));
+    const nextSelectTarget =
+      nextVisible.length === columns.length
+        ? "*"
+        : nextVisible.map((c) => quoteIdent(c.name)).join(", ");
+
+    setSql(`${match[1]}${nextSelectTarget}${rest}`);
+  };
+
+  const toggleColumnVisibility = (colName: string) => {
+    const isCurrentlyHidden = hiddenColumnSet.has(colName);
+    if (!isCurrentlyHidden && visibleColumns.length <= 1) {
+      return;
+    }
+    const nextHidden = isCurrentlyHidden
+      ? hiddenColumns.filter((name) => name !== colName)
+      : [...hiddenColumns, colName];
+    updateColumnVisibility(nextHidden);
+  };
+
+  const hideAllExceptColumn = (colName: string) => {
+    const nextHidden = columns
+      .filter((col) => col.name !== colName)
+      .map((col) => col.name);
+    updateColumnVisibility(nextHidden);
+    setHeaderMenu(null);
+  };
+
   const totalPages =
     estimatedTotalRows !== null
       ? Math.max(1, Math.ceil(estimatedTotalRows / settings.defaultPageSize))
@@ -953,6 +1115,87 @@ export function App() {
     rows.length > 0 &&
     resultsViewportHeight > 0 &&
     33 + rows.length * 33 > resultsViewportHeight;
+
+  const findInTable = (
+    direction: 1 | -1,
+    queryOverride?: string,
+    regexOverride?: boolean,
+    fromCurrentScroll = false,
+  ) => {
+    const query = queryOverride ?? tableFindQuery;
+    const isRegex = regexOverride ?? tableFindRegex;
+
+    if (query.trim() === "" || rows.length === 0 || visibleColumns.length === 0) {
+      setTableFindError(null);
+      setActiveFindMatch(null);
+      return;
+    }
+
+    let matcher: (text: string) => boolean;
+    if (isRegex) {
+      try {
+        const re = new RegExp(query, "i");
+        matcher = (text: string) => re.test(text);
+        setTableFindError(null);
+      } catch {
+        setTableFindError("Invalid regex");
+        setActiveFindMatch(null);
+        return;
+      }
+    } else {
+      const needle = query.toLowerCase();
+      matcher = (text: string) => text.toLowerCase().includes(needle);
+      setTableFindError(null);
+    }
+
+    const visibleColIndices: number[] = [];
+    for (let i = 0; i < columns.length; i += 1) {
+      if (!hiddenColumnSet.has(columns[i].name)) {
+        visibleColIndices.push(i);
+      }
+    }
+    if (visibleColIndices.length === 0) {
+      setActiveFindMatch(null);
+      return;
+    }
+
+    const numRows = rows.length;
+    const numCols = visibleColIndices.length;
+    const totalCells = numRows * numCols;
+
+    let startFlatIndex = 0;
+    if (activeFindMatch && !fromCurrentScroll) {
+      const visColPos = visibleColIndices.indexOf(activeFindMatch.colIndex);
+      const currentFlat =
+        activeFindMatch.rowIndex * numCols + (visColPos >= 0 ? visColPos : 0);
+      startFlatIndex =
+        (currentFlat + direction + totalCells) % totalCells;
+    } else {
+      const rowHeight = useCompactRows ? 21 : 33;
+      const scrollTop = resultsContainerRef.current?.scrollTop ?? 0;
+      const approxRow = Math.min(
+        numRows - 1,
+        Math.max(0, Math.floor(scrollTop / rowHeight)),
+      );
+      startFlatIndex = approxRow * numCols;
+    }
+
+    for (let step = 0; step < totalCells; step += 1) {
+      const flatIdx =
+        (startFlatIndex + step * direction + totalCells) % totalCells;
+      const rIdx = Math.floor(flatIdx / numCols);
+      const cIdx = visibleColIndices[flatIdx % numCols];
+      const cell = rows[rIdx]?.[cIdx];
+      const text =
+        cell === null || cell === undefined ? "NULL" : formatCellValue(cell);
+      if (matcher(text)) {
+        setActiveFindMatch({ rowIndex: rIdx, colIndex: cIdx });
+        return;
+      }
+    }
+
+    setActiveFindMatch(null);
+  };
 
   return (
     <div className="flex h-screen w-screen flex-col bg-app text-primary select-none">
@@ -1508,6 +1751,80 @@ export function App() {
                   <FileCode className="h-3 w-3 text-accent-text" />
                   <span>Open SQL</span>
                 </button>
+                {columns.length > 0 && activeViewTab === "results" && (
+                  <div ref={columnsMenuRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowColumnsMenu((prev) => !prev)}
+                      title="Show or hide columns"
+                      className={`flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition ${
+                        hiddenColumns.length > 0
+                          ? "border-accent bg-accent-soft text-accent-text"
+                          : "border-subtle bg-app text-muted hover:border-accent hover:text-primary"
+                      }`}
+                    >
+                      <Columns3 className="h-3 w-3 text-accent-text" />
+                      <span>
+                        Columns
+                        {hiddenColumns.length > 0
+                          ? ` (${visibleColumns.length}/${columns.length})`
+                          : ""}
+                      </span>
+                    </button>
+                    {showColumnsMenu && (
+                      <div className="absolute right-0 z-50 mt-1 w-60 rounded-md border border-subtle bg-surface p-1.5 shadow-xl">
+                        <div className="mb-1 flex items-center justify-between border-b border-subtle px-2 pb-1.5 text-[11px] font-medium text-muted">
+                          <span>
+                            {visibleColumns.length} of {columns.length} visible
+                          </span>
+                          {hiddenColumns.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => updateColumnVisibility([])}
+                              className="text-accent-text hover:underline"
+                            >
+                              Show all
+                            </button>
+                          )}
+                        </div>
+                        <div className="max-h-60 overflow-y-auto">
+                          {columns.map((col) => {
+                            const isVisible = !hiddenColumnSet.has(col.name);
+                            const isLastVisible =
+                              isVisible && visibleColumns.length <= 1;
+                            return (
+                              <button
+                                key={col.name}
+                                type="button"
+                                disabled={isLastVisible}
+                                onClick={() => toggleColumnVisibility(col.name)}
+                                className="flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-xs text-primary transition hover:bg-elevated disabled:opacity-50"
+                              >
+                                <span className="flex min-w-0 items-center gap-2">
+                                  <span
+                                    className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                                      isVisible
+                                        ? "border-accent bg-accent text-on-accent"
+                                        : "border-subtle bg-app"
+                                    }`}
+                                  >
+                                    {isVisible && (
+                                      <Check className="h-2.5 w-2.5" />
+                                    )}
+                                  </span>
+                                  <span className="truncate">{col.name}</span>
+                                </span>
+                                <span className="shrink-0 font-mono text-[10px] text-muted">
+                                  {col.dataType}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => handleExport("csv")}
@@ -1646,8 +1963,104 @@ export function App() {
           {/* Data Grid or Query Plan Tree */}
           <section
             ref={resultsContainerRef}
-            className="min-h-0 flex-1 overflow-auto bg-editor select-text"
+            className="relative min-h-0 flex-1 overflow-auto bg-editor select-text"
           >
+            {showTableFind && activeViewTab === "results" && columns.length > 0 && (
+              <div className="pointer-events-none sticky top-0 z-30 flex h-0 justify-end overflow-visible pr-3 pt-2">
+                <div className="pointer-events-auto flex h-8 items-center gap-1.5 rounded-lg border border-subtle bg-surface px-2.5 py-1 text-xs shadow-xl">
+                <Search className="h-3.5 w-3.5 shrink-0 text-muted" />
+                <input
+                  ref={tableFindInputRef}
+                  type="text"
+                  value={tableFindQuery}
+                  onChange={(e) => {
+                    const nextQuery = e.target.value;
+                    setTableFindQuery(nextQuery);
+                    findInTable(1, nextQuery, tableFindRegex, true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      findInTable(e.shiftKey ? -1 : 1);
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      setShowTableFind(false);
+                      setActiveFindMatch(null);
+                      setTableFindError(null);
+                    }
+                  }}
+                  placeholder="Find in table..."
+                  aria-label="Find in table"
+                  className="w-44 bg-transparent text-xs text-primary outline-none placeholder:text-muted"
+                />
+                {tableFindError && (
+                  <span className="text-[11px] text-error">
+                    {tableFindError}
+                  </span>
+                )}
+                {!tableFindError &&
+                  tableFindQuery.trim() !== "" &&
+                  activeFindMatch === null && (
+                    <span className="text-[11px] text-muted">No match</span>
+                  )}
+                {activeFindMatch && (
+                  <span className="text-[11px] text-accent-text tabular-nums">
+                    R{activeFindMatch.rowIndex + 1}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextRegex = !tableFindRegex;
+                    setTableFindRegex(nextRegex);
+                    findInTable(1, tableFindQuery, nextRegex, true);
+                  }}
+                  title="Toggle regular expression (.*)"
+                  aria-pressed={tableFindRegex}
+                  className={`rounded border px-1.5 py-0.5 transition ${
+                    tableFindRegex
+                      ? "border-accent bg-accent-soft text-accent-text"
+                      : "border-subtle bg-app text-muted hover:text-primary"
+                  }`}
+                >
+                  <Regex className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => findInTable(-1)}
+                  disabled={tableFindQuery.trim() === ""}
+                  title="Previous match (Shift+Enter)"
+                  aria-label="Previous match"
+                  className="rounded p-0.5 text-muted transition hover:bg-elevated hover:text-primary disabled:opacity-40"
+                >
+                  <ChevronUp className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => findInTable(1)}
+                  disabled={tableFindQuery.trim() === ""}
+                  title="Next match (Enter)"
+                  aria-label="Next match"
+                  className="rounded p-0.5 text-muted transition hover:bg-elevated hover:text-primary disabled:opacity-40"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowTableFind(false);
+                    setActiveFindMatch(null);
+                    setTableFindError(null);
+                  }}
+                  title="Close find bar (Esc)"
+                  aria-label="Close find bar"
+                  className="rounded p-0.5 text-muted transition hover:bg-elevated hover:text-primary"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+                </div>
+              </div>
+            )}
             {activeViewTab === "plan" ? (
               <QueryPlanView explainResult={explainResult} />
             ) : columns.length === 0 ? (
@@ -1659,7 +2072,7 @@ export function App() {
             ) : (
               <table
                 style={{
-                  width: columns.reduce(
+                  width: visibleColumns.reduce(
                     (sum, col) => sum + (colWidths[col.name] ?? DEFAULT_COL_WIDTH),
                     0,
                   ),
@@ -1667,7 +2080,7 @@ export function App() {
                 className="min-w-full table-fixed border-collapse text-left text-xs"
               >
                 <colgroup>
-                  {columns.map((col) => (
+                  {visibleColumns.map((col) => (
                     <col
                       key={col.name}
                       style={{ width: colWidths[col.name] ?? DEFAULT_COL_WIDTH }}
@@ -1676,10 +2089,27 @@ export function App() {
                 </colgroup>
                 <thead className="sticky top-0 z-10 bg-grid-header text-muted">
                   <tr className="border-b border-subtle">
-                    {columns.map((col, colIdx) => (
+                    {visibleColumns.map((col, colIdx) => (
                       <th
                         key={col.name}
-                        className="relative select-none truncate border-r border-subtle px-2.5 py-2 pr-3 font-medium last:border-r-0"
+                        onClick={(e) => {
+                          if (e.button !== 0) return;
+                          setHeaderMenu({
+                            colName: col.name,
+                            x: e.clientX,
+                            y: e.clientY,
+                          });
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setHeaderMenu({
+                            colName: col.name,
+                            x: e.clientX,
+                            y: e.clientY,
+                          });
+                        }}
+                        title="Click or right-click for column options"
+                        className="relative cursor-pointer select-none truncate border-r border-subtle px-2.5 py-2 pr-3 font-medium transition-colors hover:bg-elevated/60 last:border-r-0"
                       >
                         <span className="truncate">
                           {col.name}{" "}
@@ -1687,7 +2117,7 @@ export function App() {
                             {col.dataType}
                           </span>
                         </span>
-                        {colIdx < columns.length - 1 && (
+                        {colIdx < visibleColumns.length - 1 && (
                           <span
                             aria-hidden="true"
                             className="pointer-events-none absolute top-0 right-0 bottom-0 w-px bg-muted/25"
@@ -1697,8 +2127,11 @@ export function App() {
                           role="separator"
                           aria-orientation="vertical"
                           title="Drag to resize column (double-click to reset)"
+                          onClick={(e) => e.stopPropagation()}
+                          onContextMenu={(e) => e.stopPropagation()}
                           onMouseDown={(e) => startColumnResize(col.name, e)}
-                          onDoubleClick={() => {
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
                             const nextWidths = { ...colWidths };
                             delete nextWidths[col.name];
                             setColWidths(nextWidths);
@@ -1723,6 +2156,10 @@ export function App() {
                       }`}
                     >
                       {row.map((cell, cellIdx) => {
+                        const colMeta = columns[cellIdx];
+                        if (!colMeta || hiddenColumnSet.has(colMeta.name)) {
+                          return null;
+                        }
                         const isEditing =
                           editingCell?.rowIndex === rowIdx &&
                           editingCell?.columnIndex === cellIdx;
@@ -1734,9 +2171,14 @@ export function App() {
                         const canEdit =
                           activeTable !== null && primaryKeyColumns.length > 0;
 
+                        const isFindMatch =
+                          activeFindMatch?.rowIndex === rowIdx &&
+                          activeFindMatch?.colIndex === cellIdx;
+
                         return (
                           <td
                             key={cellIdx}
+                            ref={isFindMatch ? activeFindCellRef : undefined}
                             onClick={() => {
                               if (isEditing) {
                                 return;
@@ -1780,9 +2222,11 @@ export function App() {
                             className={`cursor-pointer truncate border-r border-subtle px-2.5 text-grid-cell last:border-r-0 ${
                               useCompactRows ? "py-0.5 leading-tight" : "py-2"
                             } ${
-                              staged
-                                ? "bg-accent-soft ring-1 ring-inset ring-accent"
-                                : ""
+                              isFindMatch
+                                ? "bg-accent-soft ring-2 ring-inset ring-accent"
+                                : staged
+                                  ? "bg-accent-soft ring-1 ring-inset ring-accent"
+                                  : ""
                             }`}
                           >
                             {isEditing ? (
@@ -1940,6 +2384,57 @@ export function App() {
           </footer>
         </main>
       </div>
+
+      {headerMenu && (
+        <div
+          ref={headerMenuRef}
+          style={{
+            left: Math.min(headerMenu.x, window.innerWidth - 210),
+            top: Math.min(headerMenu.y, window.innerHeight - 140),
+          }}
+          className="fixed z-50 w-52 rounded-md border border-subtle bg-surface p-1 text-xs shadow-xl"
+        >
+          <button
+            type="button"
+            disabled={visibleColumns.length <= 1}
+            onClick={() => {
+              toggleColumnVisibility(headerMenu.colName);
+              setHeaderMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-primary transition hover:bg-elevated disabled:opacity-40"
+          >
+            <EyeOff className="h-3.5 w-3.5 shrink-0 text-muted" />
+            <span className="truncate">Hide &ldquo;{headerMenu.colName}&rdquo;</span>
+          </button>
+          <button
+            type="button"
+            disabled={columns.length <= 1}
+            onClick={() => hideAllExceptColumn(headerMenu.colName)}
+            className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-primary transition hover:bg-elevated disabled:opacity-40"
+          >
+            <Eye className="h-3.5 w-3.5 shrink-0 text-muted" />
+            <span className="truncate">
+              Only &ldquo;{headerMenu.colName}&rdquo;
+            </span>
+          </button>
+          {hiddenColumns.length > 0 && (
+            <>
+              <div className="my-1 border-t border-subtle" />
+              <button
+                type="button"
+                onClick={() => {
+                  updateColumnVisibility([]);
+                  setHeaderMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left font-medium text-accent-text transition hover:bg-elevated"
+              >
+                <Columns3 className="h-3.5 w-3.5 shrink-0" />
+                <span>Show all columns ({columns.length})</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       <Suspense fallback={null}>
         {showThemeModal && (
