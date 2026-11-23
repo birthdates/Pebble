@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   GitFork,
   HardDrive,
   History,
@@ -28,6 +29,12 @@ import { QueryPlanView } from "@/components/QueryPlanView";
 import { SettingsModal } from "@/components/SettingsModal";
 import { SqlEditor } from "@/components/SqlEditor";
 import { ThemeModal } from "@/components/ThemeModal";
+import {
+  buildExportFilename,
+  downloadTextFile,
+  serializeToCsv,
+  serializeToJson,
+} from "@/lib/export";
 import {
   applyThemeToDocument,
   BUILTIN_THEMES,
@@ -537,6 +544,26 @@ export function App() {
     }
   };
 
+  const handleExport = (format: "csv" | "json") => {
+    if (columns.length === 0) {
+      return;
+    }
+    const filename = buildExportFilename(activeTable, page, format);
+    if (format === "csv") {
+      downloadTextFile(
+        filename,
+        serializeToCsv(columns, rows),
+        "text/csv;charset=utf-8",
+      );
+    } else {
+      downloadTextFile(
+        filename,
+        serializeToJson(columns, rows),
+        "application/json;charset=utf-8",
+      );
+    }
+  };
+
   const totalPages =
     estimatedTotalRows !== null
       ? Math.max(1, Math.ceil(estimatedTotalRows / settings.defaultPageSize))
@@ -969,6 +996,26 @@ export function App() {
                   : "query_1.sql"}
               </span>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleExport("csv")}
+                  disabled={columns.length === 0 || activeViewTab === "plan"}
+                  title="Export active grid to CSV"
+                  className="flex items-center gap-1 rounded-md border border-subtle bg-app px-2 py-1 text-xs font-medium text-muted transition hover:border-accent hover:text-primary disabled:opacity-40"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExport("json")}
+                  disabled={columns.length === 0 || activeViewTab === "plan"}
+                  title="Export active grid to JSON"
+                  className="flex items-center gap-1 rounded-md border border-subtle bg-app px-2 py-1 text-xs font-medium text-muted transition hover:border-accent hover:text-primary disabled:opacity-40"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>JSON</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleExplainQuery()}
