@@ -32,6 +32,28 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Sync app version from release tag
+        shell: bash
+        run: |
+          RAW_TAG="${{ github.ref_name }}"
+          if [[ "$RAW_TAG" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+.*)$ ]]; then
+            APP_VERSION="${BASH_REMATCH[1]}"
+            node -e "
+              const fs = require('fs');
+              for (const file of ['package.json', 'src-tauri/tauri.conf.json']) {
+                const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+                json.version = '${APP_VERSION}';
+                fs.writeFileSync(file, JSON.stringify(json, null, 2) + '\n');
+              }
+              const cargo = fs.readFileSync('src-tauri/Cargo.toml', 'utf8')
+                .replace(/^version = \".*\"/m, 'version = \"${APP_VERSION}\"');
+              fs.writeFileSync('src-tauri/Cargo.toml', cargo);
+            "
+            echo "Synced bundle version to ${APP_VERSION}"
+          else
+            echo "Keeping existing version from tauri.conf.json"
+          fi
+
       - name: Install Rust target
         uses: dtolnay/rust-toolchain@stable
         with:
