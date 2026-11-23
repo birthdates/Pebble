@@ -127,6 +127,12 @@ pub struct AppSettings {
     pub active_theme_id: String,
     pub default_page_size: i64,
     pub slow_query_threshold_ms: f64,
+    #[serde(default)]
+    pub sidebar_width: Option<u32>,
+    #[serde(default)]
+    pub editor_height: Option<u32>,
+    #[serde(default)]
+    pub column_widths: std::collections::HashMap<String, u32>,
 }
 
 impl Default for AppSettings {
@@ -136,6 +142,9 @@ impl Default for AppSettings {
             active_theme_id: DEFAULT_ACTIVE_THEME_ID.to_string(),
             default_page_size: DEFAULT_PAGE_SIZE,
             slow_query_threshold_ms: DEFAULT_SLOW_QUERY_THRESHOLD_MS,
+            sidebar_width: None,
+            editor_height: None,
+            column_widths: std::collections::HashMap::new(),
         }
     }
 }

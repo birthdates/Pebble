@@ -195,6 +195,9 @@ export interface AppSettings {
   activeThemeId: string;
   defaultPageSize: number;
   slowQueryThresholdMs: number;
+  sidebarWidth?: number | null;
+  editorHeight?: number | null;
+  columnWidths?: Record<string, number>;
 }
 
 export interface AppData {

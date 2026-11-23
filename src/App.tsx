@@ -10,6 +10,7 @@ import {
   HardDrive,
   History,
   KeyRound,
+  Loader2,
   Lock,
   Moon,
   Palette,
@@ -94,6 +95,7 @@ import {
 } from "@/lib/tauri";
 
 const INITIAL_SQL = "SELECT version();";
+const DEFAULT_COL_WIDTH = 200;
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
@@ -174,10 +176,15 @@ export function App() {
   );
   const [isBusy, setIsBusy] = useState(false);
   const [isRefreshingTables, setIsRefreshingTables] = useState(false);
+  const [isRunningQuery, setIsRunningQuery] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(240);
   const [editorHeight, setEditorHeight] = useState(180);
   const [resizingAxis, setResizingAxis] = useState<"sidebar" | "editor" | null>(null);
+  const [colWidths, setColWidths] = useState<Record<string, number>>({});
+  const [resizingColumn, setResizingColumn] = useState<string | null>(null);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   const allThemes = [...BUILTIN_THEMES, ...customThemes];
   const activeTheme =
@@ -197,6 +204,15 @@ export function App() {
         setCustomThemes(data.customThemes ?? []);
         setQueryHistory(data.queryHistory ?? []);
         setSettings(data.settings);
+        if (typeof data.settings.sidebarWidth === "number") {
+          setSidebarWidth(data.settings.sidebarWidth);
+        }
+        if (typeof data.settings.editorHeight === "number") {
+          setEditorHeight(data.settings.editorHeight);
+        }
+        if (data.settings.columnWidths) {
+          setColWidths(data.settings.columnWidths);
+        }
         setSshKeys(discoveredKeys);
 
         const combined = [...BUILTIN_THEMES, ...(data.customThemes ?? [])];
@@ -227,16 +243,31 @@ export function App() {
     return () => window.removeEventListener("keydown", handleEscape, true);
   }, [editingCell]);
 
+  const persistLayoutSettings = (partial: Partial<AppSettings>) => {
+    const nextSettings: AppSettings = {
+      ...settingsRef.current,
+      ...partial,
+    };
+    settingsRef.current = nextSettings;
+    setSettings(nextSettings);
+    if (isTauriRuntime()) {
+      void updateSettings(nextSettings).catch((err) => {
+        console.error("Failed to persist layout settings:", err);
+      });
+    }
+  };
+
   const startSidebarResize = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
     const startX = e.clientX;
     const startWidth = sidebarWidth;
+    let latestWidth = startWidth;
     setResizingAxis("sidebar");
     document.body.style.cursor = "col-resize";
 
     const handleMouseMove = (moveEvent: MouseEvent) => {
-      const nextWidth = Math.min(480, Math.max(160, startWidth + (moveEvent.clientX - startX)));
-      setSidebarWidth(nextWidth);
+      latestWidth = Math.min(480, Math.max(160, startWidth + (moveEvent.clientX - startX)));
+      setSidebarWidth(latestWidth);
     };
 
     const handleMouseUp = () => {
@@ -244,6 +275,7 @@ export function App() {
       document.body.style.cursor = "";
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
+      persistLayoutSettings({ sidebarWidth: Math.round(latestWidth) });
     };
 
     window.addEventListener("mousemove", handleMouseMove);
@@ -254,13 +286,14 @@ export function App() {
     e.preventDefault();
     const startY = e.clientY;
     const startHeight = editorHeight;
+    let latestHeight = startHeight;
     setResizingAxis("editor");
     document.body.style.cursor = "row-resize";
 
     const handleMouseMove = (moveEvent: MouseEvent) => {
       const maxEditorHeight = Math.max(240, window.innerHeight - 240);
-      const nextHeight = Math.min(maxEditorHeight, Math.max(90, startHeight + (moveEvent.clientY - startY)));
-      setEditorHeight(nextHeight);
+      latestHeight = Math.min(maxEditorHeight, Math.max(90, startHeight + (moveEvent.clientY - startY)));
+      setEditorHeight(latestHeight);
     };
 
     const handleMouseUp = () => {
@@ -268,6 +301,38 @@ export function App() {
       document.body.style.cursor = "";
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
+      persistLayoutSettings({ editorHeight: Math.round(latestHeight) });
+    };
+
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+  };
+
+  const startColumnResize = (colName: string, e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startWidth = colWidths[colName] ?? DEFAULT_COL_WIDTH;
+    let latestWidth = startWidth;
+    setResizingColumn(colName);
+    document.body.style.cursor = "col-resize";
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      latestWidth = Math.min(900, Math.max(72, startWidth + (moveEvent.clientX - startX)));
+      setColWidths((prev) => ({ ...prev, [colName]: latestWidth }));
+    };
+
+    const handleMouseUp = () => {
+      setResizingColumn(null);
+      document.body.style.cursor = "";
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+      persistLayoutSettings({
+        columnWidths: {
+          ...(settingsRef.current.columnWidths ?? {}),
+          [colName]: Math.round(latestWidth),
+        },
+      });
     };
 
     window.addEventListener("mousemove", handleMouseMove);
@@ -522,6 +587,7 @@ export function App() {
       setEditingCell(null);
       setScriptResults([]);
       setActiveResultIndex(0);
+      setActiveViewTab("results");
       setPage(result.page);
       setEstimatedTotalRows(result.estimatedTotalRows);
       setColumns(result.columns);
@@ -640,12 +706,17 @@ export function App() {
 
     const activeLabel = connection?.label ?? `${host}:${port}/${database}`;
     setIsBusy(true);
+    setIsRunningQuery(true);
     setErrorMessage(null);
     try {
-      const script = await executeQuery(targetSql);
+      const [script] = await Promise.all([
+        executeQuery(targetSql),
+        new Promise((resolve) => window.setTimeout(resolve, 250)),
+      ]);
       setActiveTable(null);
       setEstimatedTotalRows(null);
       setScriptResults(script.results);
+      setActiveViewTab("results");
       setStats(script.stats);
       if (script.results.length > 0) {
         const lastWithRows = script.results.findIndex(
@@ -696,6 +767,7 @@ export function App() {
       }
     } finally {
       setIsBusy(false);
+      setIsRunningQuery(false);
     }
   };
 
@@ -1225,7 +1297,10 @@ export function App() {
           aria-orientation="vertical"
           title="Drag to resize sidebar (double-click to reset)"
           onMouseDown={startSidebarResize}
-          onDoubleClick={() => setSidebarWidth(240)}
+          onDoubleClick={() => {
+            setSidebarWidth(240);
+            persistLayoutSettings({ sidebarWidth: 240 });
+          }}
           className={`relative w-px shrink-0 cursor-col-resize transition-colors ${
             resizingAxis === "sidebar" ? "bg-accent" : "bg-[var(--border-subtle)] hover:bg-accent"
           }`}
@@ -1277,10 +1352,14 @@ export function App() {
                   type="button"
                   onClick={() => void handleRunQuery()}
                   disabled={isBusy}
-                  className="flex items-center gap-1.5 rounded-md bg-accent px-3 py-1 text-xs font-semibold text-on-accent transition hover:opacity-90 disabled:opacity-50"
+                  className="flex items-center gap-1.5 rounded-md bg-accent px-3 py-1 text-xs font-semibold text-on-accent transition hover:opacity-90 disabled:opacity-70"
                 >
-                  <Play className="h-3 w-3 fill-current" />
-                  <span>{isBusy ? "Running..." : "Run Query"}</span>
+                  {isRunningQuery ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Play className="h-3 w-3 fill-current" />
+                  )}
+                  <span>{isRunningQuery ? "Running..." : "Run Query"}</span>
                 </button>
               </div>
             </div>
@@ -1300,7 +1379,10 @@ export function App() {
             aria-orientation="horizontal"
             title="Drag to resize editor (double-click to reset)"
             onMouseDown={startEditorResize}
-            onDoubleClick={() => setEditorHeight(180)}
+            onDoubleClick={() => {
+              setEditorHeight(180);
+              persistLayoutSettings({ editorHeight: 180 });
+            }}
             className={`relative h-px shrink-0 cursor-row-resize transition-colors ${
               resizingAxis === "editor" ? "bg-accent" : "bg-[var(--border-subtle)] hover:bg-accent"
             }`}
@@ -1383,15 +1465,53 @@ export function App() {
                   : "Run a query or select a table from the sidebar."}
               </div>
             ) : (
-              <table className="w-full border-collapse text-left text-xs">
-                <thead className="sticky top-0 bg-grid-header text-muted">
+              <table
+                style={{
+                  width: columns.reduce(
+                    (sum, col) => sum + (colWidths[col.name] ?? DEFAULT_COL_WIDTH),
+                    0,
+                  ),
+                }}
+                className="min-w-full table-fixed border-collapse text-left text-xs"
+              >
+                <colgroup>
+                  {columns.map((col) => (
+                    <col
+                      key={col.name}
+                      style={{ width: colWidths[col.name] ?? DEFAULT_COL_WIDTH }}
+                    />
+                  ))}
+                </colgroup>
+                <thead className="sticky top-0 z-10 bg-grid-header text-muted">
                   <tr className="border-b border-subtle">
                     {columns.map((col) => (
-                      <th key={col.name} className="px-4 py-2 font-medium">
-                        {col.name}{" "}
-                        <span className="ml-1 font-mono text-[10px] opacity-75">
-                          {col.dataType}
+                      <th
+                        key={col.name}
+                        className="relative select-none truncate px-4 py-2 pr-5 font-medium"
+                      >
+                        <span className="truncate">
+                          {col.name}{" "}
+                          <span className="ml-1 font-mono text-[10px] opacity-75">
+                            {col.dataType}
+                          </span>
                         </span>
+                        <div
+                          role="separator"
+                          aria-orientation="vertical"
+                          title="Drag to resize column (double-click to reset)"
+                          onMouseDown={(e) => startColumnResize(col.name, e)}
+                          onDoubleClick={() => {
+                            const nextWidths = { ...colWidths };
+                            delete nextWidths[col.name];
+                            setColWidths(nextWidths);
+                            persistLayoutSettings({ columnWidths: nextWidths });
+                          }}
+                          className={`absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize transition-colors ${
+                            resizingColumn === col.name
+                              ? "bg-accent"
+                              : "hover:bg-accent/70"
+                          }`}
+                        />
                       </th>
                     ))}
                   </tr>
@@ -1459,7 +1579,7 @@ export function App() {
                                 ? "Click to inspect · Double-click to edit"
                                 : "Click to inspect"
                             }
-                            className={`max-w-xs cursor-pointer truncate px-4 py-2 text-grid-cell ${
+                            className={`cursor-pointer truncate px-4 py-2 text-grid-cell ${
                               staged
                                 ? "bg-accent-soft ring-1 ring-inset ring-accent"
                                 : ""
