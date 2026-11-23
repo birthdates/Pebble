@@ -182,6 +182,28 @@ pub struct ActivitySession {
     pub query: String,
 }
 
+fn format_pg_error(prefix: &str, err: &tokio_postgres::Error) -> String {
+    if let Some(db_err) = err.as_db_error() {
+        let mut msg = format!(
+            "{prefix}: {} ({}): {}",
+            db_err.severity(),
+            db_err.code().code(),
+            db_err.message()
+        );
+        if let Some(detail) = db_err.detail() {
+            msg.push_str(&format!(" — {detail}"));
+        }
+        if let Some(hint) = db_err.hint() {
+            msg.push_str(&format!(" (Hint: {hint})"));
+        }
+        msg
+    } else if let Some(source) = std::error::Error::source(err) {
+        format!("{prefix}: {err} ({source})")
+    } else {
+        format!("{prefix}: {err}")
+    }
+}
+
 fn quote_ident(ident: &str) -> String {
     format!("\"{}\"", ident.replace('"', "\"\""))
 }
@@ -444,7 +466,7 @@ async fn connect_pg_with_ssl(
             let (client, connection) = pg_config
                 .connect(NoTls)
                 .await
-                .map_err(|e| format!("PostgreSQL connection failed: {e}"))?;
+                .map_err(|e| format_pg_error("PostgreSQL connection failed", &e))?;
             tokio::spawn(async move {
                 if let Err(err) = connection.await {
                     eprintln!("PostgreSQL connection error: {err}");
@@ -457,7 +479,7 @@ async fn connect_pg_with_ssl(
             let (client, connection) = pg_config
                 .connect(tls)
                 .await
-                .map_err(|e| format!("PostgreSQL SSL connection failed: {e}"))?;
+                .map_err(|e| format_pg_error("PostgreSQL SSL connection failed", &e))?;
             tokio::spawn(async move {
                 if let Err(err) = connection.await {
                     eprintln!("PostgreSQL SSL connection error: {err}");
@@ -480,7 +502,7 @@ async fn connect_pg_with_ssl(
                     let (client, connection) = pg_config
                         .connect(NoTls)
                         .await
-                        .map_err(|e| format!("PostgreSQL connection failed: {e}"))?;
+                        .map_err(|e| format_pg_error("PostgreSQL connection failed", &e))?;
                     tokio::spawn(async move {
                         if let Err(err) = connection.await {
                             eprintln!("PostgreSQL connection error: {err}");
