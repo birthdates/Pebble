@@ -15,6 +15,7 @@ import {
   PlugZap,
   RefreshCw,
   Rows3,
+  Settings,
   Shield,
   Sun,
   Table2,
@@ -22,6 +23,7 @@ import {
 } from "lucide-react";
 import pebbleLogo from "@/assets/logo.svg";
 import { QueryHistoryDrawer } from "@/components/QueryHistoryDrawer";
+import { SettingsModal } from "@/components/SettingsModal";
 import { SqlEditor } from "@/components/SqlEditor";
 import { ThemeModal } from "@/components/ThemeModal";
 import {
@@ -98,6 +100,7 @@ export function App() {
   const [sshKeys, setSshKeys] = useState<string[]>([]);
   const [showThemeModal, setShowThemeModal] = useState(false);
   const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
 
   const [showConnectForm, setShowConnectForm] = useState(true);
   const [connectionName, setConnectionName] = useState("");
@@ -497,6 +500,14 @@ export function App() {
     setQueryHistory(updated.queryHistory);
   };
 
+  const handleSaveSettings = async (nextSettings: AppSettings) => {
+    setSettings(nextSettings);
+    if (isTauriRuntime()) {
+      const updated = await updateSettings(nextSettings);
+      setSettings(updated.settings);
+    }
+  };
+
   const totalPages =
     estimatedTotalRows !== null
       ? Math.max(1, Math.ceil(estimatedTotalRows / settings.defaultPageSize))
@@ -605,6 +616,15 @@ export function App() {
                 <span>Dark</span>
               </>
             )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowSettingsModal(true)}
+            aria-label="Open settings"
+            className="flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-elevated hover:text-primary"
+          >
+            <Settings className="h-3.5 w-3.5 text-accent-text" />
+            <span>Settings</span>
           </button>
         </div>
       </header>
@@ -1107,6 +1127,14 @@ export function App() {
           }}
           onClearHistory={handleClearHistory}
           onClose={() => setShowHistoryDrawer(false)}
+        />
+      )}
+
+      {showSettingsModal && (
+        <SettingsModal
+          settings={settings}
+          onSave={handleSaveSettings}
+          onClose={() => setShowSettingsModal(false)}
         />
       )}
     </div>
