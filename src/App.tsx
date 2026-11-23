@@ -1,0 +1,646 @@
+import { useState, type KeyboardEvent } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  HardDrive,
+  Lock,
+  Moon,
+  Play,
+  Plug,
+  PlugZap,
+  RefreshCw,
+  Rows3,
+  Shield,
+  Sun,
+  Table2,
+} from "lucide-react";
+import pebbleLogo from "@/assets/logo.webp";
+import {
+  connectPostgres,
+  DEFAULT_DATABASE,
+  DEFAULT_HOST,
+  DEFAULT_PAGE_SIZE,
+  DEFAULT_PORT,
+  DEFAULT_SSH_PORT,
+  DEFAULT_USER,
+  disconnectPostgres,
+  executeQuery,
+  formatBytes,
+  formatDuration,
+  isTauriRuntime,
+  listTables,
+  queryTablePage,
+  SLOW_QUERY_THRESHOLD_MS,
+  type ColumnMeta,
+  type ConnectionStatus,
+  type QueryStats,
+  type SslMode,
+  type TableInfo,
+} from "@/lib/tauri";
+
+const INITIAL_SQL = "SELECT version();";
+
+function formatCellValue(value: unknown): string {
+  if (typeof value === "object") {
+    return JSON.stringify(value);
+  }
+  return String(value);
+}
+
+export function App() {
+  const [isDark, setIsDark] = useState(true);
+  const [showConnectForm, setShowConnectForm] = useState(true);
+
+  const [host, setHost] = useState(DEFAULT_HOST);
+  const [port, setPort] = useState(String(DEFAULT_PORT));
+  const [user, setUser] = useState(DEFAULT_USER);
+  const [password, setPassword] = useState("");
+  const [database, setDatabase] = useState(DEFAULT_DATABASE);
+  const [sslMode, setSslMode] = useState<SslMode>("prefer");
+
+  const [sshEnabled, setSshEnabled] = useState(false);
+  const [sshHost, setSshHost] = useState("");
+  const [sshPort, setSshPort] = useState(String(DEFAULT_SSH_PORT));
+  const [sshUser, setSshUser] = useState("");
+  const [sshKeyPath, setSshKeyPath] = useState("");
+
+  const [connection, setConnection] = useState<ConnectionStatus | null>(null);
+  const [tables, setTables] = useState<TableInfo[]>([]);
+  const [activeTable, setActiveTable] = useState<TableInfo | null>(null);
+
+  const [sql, setSql] = useState(INITIAL_SQL);
+  const [columns, setColumns] = useState<ColumnMeta[]>([]);
+  const [rows, setRows] = useState<unknown[][]>([]);
+  const [stats, setStats] = useState<QueryStats | null>(null);
+
+  const [page, setPage] = useState(1);
+  const [estimatedTotalRows, setEstimatedTotalRows] = useState<number | null>(
+    null,
+  );
+  const [isBusy, setIsBusy] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const toggleTheme = () => {
+    const nextDark = !isDark;
+    setIsDark(nextDark);
+    document.documentElement.classList.toggle("dark", nextDark);
+  };
+
+  const refreshTables = async () => {
+    const loadedTables = await listTables();
+    setTables(loadedTables);
+  };
+
+  const handleConnect = async () => {
+    if (!isTauriRuntime()) {
+      setErrorMessage(
+        "PostgreSQL connections require the Tauri desktop runtime (run `npm run tauri dev`).",
+      );
+      return;
+    }
+
+    setIsBusy(true);
+    setErrorMessage(null);
+    try {
+      const parsedPort = Number.parseInt(port, 10);
+      const parsedSshPort = Number.parseInt(sshPort, 10);
+      const status = await connectPostgres({
+        host,
+        port: Number.isNaN(parsedPort) ? DEFAULT_PORT : parsedPort,
+        user,
+        password: password || undefined,
+        database,
+        sslMode,
+        sshTunnel: sshEnabled
+          ? {
+              enabled: true,
+              host: sshHost || undefined,
+              port: Number.isNaN(parsedSshPort)
+                ? DEFAULT_SSH_PORT
+                : parsedSshPort,
+              user: sshUser || undefined,
+              privateKeyPath: sshKeyPath || undefined,
+            }
+          : undefined,
+      });
+      setConnection(status);
+      setShowConnectForm(false);
+      await refreshTables();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleDisconnect = async () => {
+    setIsBusy(true);
+    setErrorMessage(null);
+    try {
+      await disconnectPostgres();
+      setConnection(null);
+      setTables([]);
+      setActiveTable(null);
+      setColumns([]);
+      setRows([]);
+      setStats(null);
+      setEstimatedTotalRows(null);
+      setShowConnectForm(true);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const loadTablePage = async (table: TableInfo, targetPage: number) => {
+    setIsBusy(true);
+    setErrorMessage(null);
+    try {
+      const result = await queryTablePage(
+        table.schema,
+        table.name,
+        targetPage,
+        DEFAULT_PAGE_SIZE,
+      );
+      setActiveTable(table);
+      setPage(result.page);
+      setEstimatedTotalRows(result.estimatedTotalRows);
+      setColumns(result.columns);
+      setRows(result.rows);
+      setStats(result.stats);
+      setSql(
+        `SELECT *\nFROM "${table.schema}"."${table.name}"\nLIMIT ${DEFAULT_PAGE_SIZE} OFFSET ${(result.page - 1) * DEFAULT_PAGE_SIZE};`,
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleRunQuery = async () => {
+    if (!isTauriRuntime()) {
+      setErrorMessage(
+        "SQL execution requires the Tauri desktop runtime (run `npm run tauri dev`).",
+      );
+      return;
+    }
+
+    setIsBusy(true);
+    setErrorMessage(null);
+    try {
+      const result = await executeQuery(sql);
+      setActiveTable(null);
+      setEstimatedTotalRows(null);
+      setColumns(result.columns);
+      setRows(result.rows);
+      setStats(result.stats);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleEditorKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+      event.preventDefault();
+      void handleRunQuery();
+    }
+  };
+
+  const totalPages =
+    estimatedTotalRows !== null
+      ? Math.max(1, Math.ceil(estimatedTotalRows / DEFAULT_PAGE_SIZE))
+      : null;
+
+  const isSlowQuery =
+    stats !== null && stats.executionTimeMs >= SLOW_QUERY_THRESHOLD_MS;
+
+  return (
+    <div className="flex h-screen w-screen flex-col bg-app text-primary select-none">
+      {/* Top Toolbar */}
+      <header className="flex h-11 items-center justify-between border-b border-subtle bg-app px-4">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 font-semibold tracking-tight">
+            <img
+              src={pebbleLogo}
+              alt="Pebble logo"
+              className="h-5 w-5 rounded-sm object-contain"
+            />
+            <span>Pebble</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowConnectForm((prev) => !prev)}
+            className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition ${
+              connection?.connected
+                ? "bg-accent-soft text-accent-text"
+                : "border border-subtle bg-surface text-muted hover:text-primary"
+            }`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                connection?.connected ? "bg-connected" : "bg-muted"
+              }`}
+            />
+            <span>
+              {connection?.connected
+                ? connection.label
+                : `${host}:${port} (disconnected)`}
+            </span>
+            {connection?.sslActive && (
+              <Shield className="h-3 w-3 text-accent-text" aria-label="SSL active" />
+            )}
+            {connection?.sshActive && (
+              <Lock className="h-3 w-3 text-accent-text" aria-label="SSH tunnel active" />
+            )}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {connection?.connected && (
+            <button
+              type="button"
+              onClick={() => void handleDisconnect()}
+              disabled={isBusy}
+              className="flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-elevated hover:text-primary disabled:opacity-50"
+            >
+              <PlugZap className="h-3.5 w-3.5" />
+              <span>Disconnect</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label="Toggle theme"
+            className="flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-elevated hover:text-primary"
+          >
+            {isDark ? (
+              <>
+                <Sun className="h-3.5 w-3.5" />
+                <span>Light</span>
+              </>
+            ) : (
+              <>
+                <Moon className="h-3.5 w-3.5" />
+                <span>Dark</span>
+              </>
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Collapsible Connection Bar */}
+      {showConnectForm && (
+        <div className="flex flex-col gap-2 border-b border-subtle bg-surface px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-muted">Host</span>
+              <input
+                type="text"
+                value={host}
+                onChange={(e) => setHost(e.target.value)}
+                className="w-36 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-muted">Port</span>
+              <input
+                type="text"
+                value={port}
+                onChange={(e) => setPort(e.target.value)}
+                className="w-20 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-muted">User</span>
+              <input
+                type="text"
+                value={user}
+                onChange={(e) => setUser(e.target.value)}
+                className="w-28 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-muted">Password</span>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="(optional)"
+                className="w-32 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-muted">Database</span>
+              <input
+                type="text"
+                value={database}
+                onChange={(e) => setDatabase(e.target.value)}
+                className="w-28 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-muted">SSL Mode</span>
+              <select
+                value={sslMode}
+                onChange={(e) => setSslMode(e.target.value as SslMode)}
+                className="rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+              >
+                <option value="disable">disable</option>
+                <option value="prefer">prefer</option>
+                <option value="require">require</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={() => setSshEnabled((prev) => !prev)}
+              className={`flex items-center gap-1.5 rounded border px-2.5 py-1.5 font-medium transition ${
+                sshEnabled
+                  ? "border-accent bg-accent-soft text-accent-text"
+                  : "border-subtle bg-app text-muted hover:text-primary"
+              }`}
+            >
+              <Lock className="h-3.5 w-3.5" />
+              <span>SSH Tunnel</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleConnect()}
+              disabled={isBusy}
+              className="flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 font-semibold text-on-accent transition hover:opacity-90 disabled:opacity-50"
+            >
+              <Plug className="h-3.5 w-3.5" />
+              <span>{isBusy ? "Connecting..." : "Connect"}</span>
+            </button>
+          </div>
+
+          {sshEnabled && (
+            <div className="flex flex-wrap items-end gap-2 border-t border-subtle pt-2">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-muted">SSH Host</span>
+                <input
+                  type="text"
+                  value={sshHost}
+                  onChange={(e) => setSshHost(e.target.value)}
+                  placeholder="bastion.example.com"
+                  className="w-44 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-muted">SSH Port</span>
+                <input
+                  type="text"
+                  value={sshPort}
+                  onChange={(e) => setSshPort(e.target.value)}
+                  className="w-20 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-muted">SSH User</span>
+                <input
+                  type="text"
+                  value={sshUser}
+                  onChange={(e) => setSshUser(e.target.value)}
+                  placeholder="ubuntu"
+                  className="w-28 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-muted">
+                  Private Key Path (optional)
+                </span>
+                <input
+                  type="text"
+                  value={sshKeyPath}
+                  onChange={(e) => setSshKeyPath(e.target.value)}
+                  placeholder="~/.ssh/id_ed25519"
+                  className="w-52 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+                />
+              </label>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Main Workspace */}
+      <div className="flex min-h-0 flex-1">
+        {/* Sidebar */}
+        <aside className="flex w-60 flex-col border-r border-subtle bg-app p-3">
+          <div className="mb-2 flex items-center justify-between px-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+              Tables
+            </span>
+            {connection?.connected && (
+              <button
+                type="button"
+                onClick={() => void refreshTables()}
+                disabled={isBusy}
+                title="Refresh tables"
+                className="rounded p-0.5 text-muted transition hover:bg-elevated hover:text-primary"
+              >
+                <RefreshCw className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+
+          <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto">
+            {tables.length === 0 ? (
+              <div className="px-2 py-3 text-xs text-muted">
+                {connection?.connected
+                  ? "No user tables found."
+                  : "Connect to browse tables."}
+              </div>
+            ) : (
+              tables.map((table) => {
+                const isActive =
+                  activeTable?.schema === table.schema &&
+                  activeTable?.name === table.name;
+                return (
+                  <button
+                    key={`${table.schema}.${table.name}`}
+                    type="button"
+                    onClick={() => void loadTablePage(table, 1)}
+                    className={`flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition ${
+                      isActive
+                        ? "bg-accent-soft font-medium text-accent-text"
+                        : "text-muted hover:bg-elevated hover:text-primary"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Table2 className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        {table.schema === "public"
+                          ? table.name
+                          : `${table.schema}.${table.name}`}
+                      </span>
+                    </span>
+                    <span className="shrink-0 font-mono text-[10px] opacity-70">
+                      ~{table.estimatedRows}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </nav>
+        </aside>
+
+        {/* Editor + Results */}
+        <main className="flex min-w-0 flex-1 flex-col">
+          {/* SQL Editor */}
+          <section className="flex flex-col border-b border-subtle bg-surface">
+            <div className="flex items-center justify-between border-b border-subtle px-4 py-2">
+              <span className="text-xs font-medium text-accent-text">
+                {activeTable
+                  ? `${activeTable.schema}.${activeTable.name}`
+                  : "query_1.sql"}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleRunQuery()}
+                disabled={isBusy}
+                className="flex items-center gap-1.5 rounded-md bg-accent px-3 py-1 text-xs font-semibold text-on-accent transition hover:opacity-90 disabled:opacity-50"
+              >
+                <Play className="h-3 w-3 fill-current" />
+                <span>{isBusy ? "Running..." : "Run Query"}</span>
+              </button>
+            </div>
+            <textarea
+              value={sql}
+              onChange={(e) => setSql(e.target.value)}
+              onKeyDown={handleEditorKeyDown}
+              rows={5}
+              spellCheck={false}
+              placeholder="Write SQL here... (Cmd/Ctrl + Enter to run)"
+              className="w-full resize-y bg-surface px-4 py-3 font-mono text-xs leading-6 text-primary outline-none select-text placeholder:text-muted"
+            />
+          </section>
+
+          {/* Error Banner */}
+          {errorMessage && (
+            <div className="border-b border-subtle bg-elevated px-4 py-2 font-mono text-xs text-error select-text">
+              {errorMessage}
+            </div>
+          )}
+
+          {/* Data Grid */}
+          <section className="min-h-0 flex-1 overflow-auto bg-surface select-text">
+            {columns.length === 0 ? (
+              <div className="flex h-full items-center justify-center text-xs text-muted">
+                {stats?.affectedRows !== null && stats?.affectedRows !== undefined
+                  ? `Command completed (${stats.affectedRows} rows affected).`
+                  : "Run a query or select a table from the sidebar."}
+              </div>
+            ) : (
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="sticky top-0 bg-elevated text-muted">
+                  <tr className="border-b border-subtle">
+                    {columns.map((col) => (
+                      <th key={col.name} className="px-4 py-2 font-medium">
+                        {col.name}{" "}
+                        <span className="ml-1 font-mono text-[10px] opacity-75">
+                          {col.dataType}
+                        </span>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-subtle font-mono">
+                  {rows.map((row, rowIdx) => (
+                    <tr
+                      key={rowIdx}
+                      className={`transition hover:bg-accent-soft/50 ${
+                        rowIdx % 2 === 1 ? "bg-elevated/40" : ""
+                      }`}
+                    >
+                      {row.map((cell, cellIdx) => (
+                        <td
+                          key={cellIdx}
+                          className="max-w-xs truncate px-4 py-2 text-primary"
+                        >
+                          {cell === null || cell === undefined ? (
+                            <span className="rounded bg-elevated px-1.5 py-0.5 italic text-muted">
+                              NULL
+                            </span>
+                          ) : (
+                            formatCellValue(cell)
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+
+          {/* Query Performance & Pagination Status Bar */}
+          <footer className="flex h-8 items-center justify-between border-t border-subtle bg-app px-4 text-xs text-muted">
+            <div className="flex items-center gap-4">
+              <span className="flex items-center gap-1.5 text-primary">
+                <Rows3 className="h-3.5 w-3.5 text-accent-text" />
+                <span>
+                  {stats
+                    ? stats.affectedRows !== null && stats.rowCount === 0
+                      ? `${stats.affectedRows} affected`
+                      : `${stats.rowCount} rows`
+                    : "0 rows"}
+                </span>
+              </span>
+              <span className="flex items-center gap-1.5">
+                <HardDrive className="h-3.5 w-3.5" />
+                <span>{stats ? formatBytes(stats.byteSize) : "0 B"}</span>
+              </span>
+              <span className="flex items-center gap-1.5">
+                <Clock
+                  className={`h-3.5 w-3.5 ${
+                    isSlowQuery ? "text-warning" : "text-connected"
+                  }`}
+                />
+                <span className={isSlowQuery ? "text-warning" : undefined}>
+                  {stats ? formatDuration(stats.executionTimeMs) : "0.0 ms"}
+                </span>
+              </span>
+            </div>
+
+            {activeTable ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void loadTablePage(activeTable, page - 1)}
+                  disabled={isBusy || page <= 1}
+                  aria-label="Previous page"
+                  className="rounded p-0.5 transition hover:bg-elevated hover:text-primary disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <span>
+                  Page {page}
+                  {totalPages !== null ? ` of ${totalPages}` : ""} ·{" "}
+                  {DEFAULT_PAGE_SIZE} rows/page
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void loadTablePage(activeTable, page + 1)}
+                  disabled={isBusy || rows.length < DEFAULT_PAGE_SIZE}
+                  aria-label="Next page"
+                  className="rounded p-0.5 transition hover:bg-elevated hover:text-primary disabled:opacity-40"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <div>Ready</div>
+            )}
+          </footer>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default App;

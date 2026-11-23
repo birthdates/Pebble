@@ -1,0 +1,683 @@
+use std::net::TcpListener;
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use native_tls::TlsConnector;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::State;
+use tokio::net::TcpStream;
+use tokio::process::{Child, Command};
+use tokio::sync::Mutex;
+use tokio::time::sleep;
+use tokio_postgres::types::Type;
+use tokio_postgres::{Client, Config, NoTls, Row, SimpleQueryMessage};
+use tokio_postgres_native_tls::MakeTlsConnector;
+use uuid::Uuid;
+
+const DEFAULT_HOST: &str = "localhost";
+const DEFAULT_PORT: u16 = 5432;
+const DEFAULT_SSH_PORT: u16 = 22;
+const DEFAULT_USER: &str = "postgres";
+const DEFAULT_DATABASE: &str = "postgres";
+const MAX_PAGE_SIZE: i64 = 500;
+const SSH_TUNNEL_TIMEOUT: Duration = Duration::from_secs(10);
+const SSH_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+pub struct PgState {
+    pub client: Mutex<Option<Arc<Client>>>,
+    pub connection_label: Mutex<Option<String>>,
+    pub ssh_process: Mutex<Option<Child>>,
+}
+
+impl Default for PgState {
+    fn default() -> Self {
+        Self {
+            client: Mutex::new(None),
+            connection_label: Mutex::new(None),
+            ssh_process: Mutex::new(None),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SslMode {
+    Disable,
+    #[default]
+    Prefer,
+    Require,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshTunnelConfig {
+    pub enabled: bool,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub user: Option<String>,
+    pub private_key_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectConfig {
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub user: Option<String>,
+    pub password: Option<String>,
+    pub database: Option<String>,
+    pub ssl_mode: Option<SslMode>,
+    pub ssh_tunnel: Option<SshTunnelConfig>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionStatus {
+    pub connected: bool,
+    pub label: String,
+    pub server_version: Option<String>,
+    pub ssl_active: bool,
+    pub ssh_active: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableInfo {
+    pub schema: String,
+    pub name: String,
+    pub estimated_rows: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnMeta {
+    pub name: String,
+    pub data_type: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryStats {
+    pub row_count: usize,
+    pub affected_rows: Option<u64>,
+    pub byte_size: usize,
+    pub execution_time_ms: f64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryResult {
+    pub columns: Vec<ColumnMeta>,
+    pub rows: Vec<Vec<Value>>,
+    pub stats: QueryStats,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaginatedTableResult {
+    pub schema: String,
+    pub table: String,
+    pub page: i64,
+    pub page_size: i64,
+    pub estimated_total_rows: i64,
+    pub columns: Vec<ColumnMeta>,
+    pub rows: Vec<Vec<Value>>,
+    pub stats: QueryStats,
+}
+
+fn quote_ident(ident: &str) -> String {
+    format!("\"{}\"", ident.replace('"', "\"\""))
+}
+
+fn format_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(2 + bytes.len() * 2);
+    out.push_str("\\x");
+    for byte in bytes {
+        use std::fmt::Write;
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+fn row_value_to_json(row: &Row, idx: usize) -> Value {
+    let pg_type = row.columns()[idx].type_();
+
+    match *pg_type {
+        Type::BOOL => row
+            .try_get::<_, Option<bool>>(idx)
+            .ok()
+            .flatten()
+            .map(Value::Bool)
+            .unwrap_or(Value::Null),
+        Type::INT2 => row
+            .try_get::<_, Option<i16>>(idx)
+            .ok()
+            .flatten()
+            .map(|v| Value::Number(v.into()))
+            .unwrap_or(Value::Null),
+        Type::INT4 => row
+            .try_get::<_, Option<i32>>(idx)
+            .ok()
+            .flatten()
+            .map(|v| Value::Number(v.into()))
+            .unwrap_or(Value::Null),
+        Type::INT8 => row
+            .try_get::<_, Option<i64>>(idx)
+            .ok()
+            .flatten()
+            .map(|v| Value::Number(v.into()))
+            .unwrap_or(Value::Null),
+        Type::FLOAT4 => row
+            .try_get::<_, Option<f32>>(idx)
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::Number::from_f64(f64::from(v)))
+            .map(Value::Number)
+            .unwrap_or(Value::Null),
+        Type::FLOAT8 => row
+            .try_get::<_, Option<f64>>(idx)
+            .ok()
+            .flatten()
+            .and_then(serde_json::Number::from_f64)
+            .map(Value::Number)
+            .unwrap_or(Value::Null),
+        Type::JSON | Type::JSONB => row
+            .try_get::<_, Option<Value>>(idx)
+            .ok()
+            .flatten()
+            .unwrap_or(Value::Null),
+        Type::UUID => row
+            .try_get::<_, Option<Uuid>>(idx)
+            .ok()
+            .flatten()
+            .map(|v| Value::String(v.to_string()))
+            .unwrap_or(Value::Null),
+        Type::TIMESTAMPTZ => row
+            .try_get::<_, Option<DateTime<Utc>>>(idx)
+            .ok()
+            .flatten()
+            .map(|v| Value::String(v.to_rfc3339()))
+            .unwrap_or(Value::Null),
+        Type::TIMESTAMP => row
+            .try_get::<_, Option<NaiveDateTime>>(idx)
+            .ok()
+            .flatten()
+            .map(|v| Value::String(v.to_string()))
+            .unwrap_or(Value::Null),
+        Type::DATE => row
+            .try_get::<_, Option<NaiveDate>>(idx)
+            .ok()
+            .flatten()
+            .map(|v| Value::String(v.to_string()))
+            .unwrap_or(Value::Null),
+        Type::TIME => row
+            .try_get::<_, Option<NaiveTime>>(idx)
+            .ok()
+            .flatten()
+            .map(|v| Value::String(v.to_string()))
+            .unwrap_or(Value::Null),
+        Type::BYTEA => row
+            .try_get::<_, Option<Vec<u8>>>(idx)
+            .ok()
+            .flatten()
+            .map(|v| Value::String(format_hex(&v)))
+            .unwrap_or(Value::Null),
+        _ => row
+            .try_get::<_, Option<String>>(idx)
+            .ok()
+            .flatten()
+            .map(Value::String)
+            .unwrap_or(Value::Null),
+    }
+}
+
+fn allocate_local_port() -> Result<u16, String> {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .map_err(|e| format!("Failed to allocate local tunnel port: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("Failed to read local tunnel port: {e}"))?
+        .port();
+    drop(listener);
+    Ok(port)
+}
+
+async fn stop_ssh_tunnel(state: &State<'_, PgState>) {
+    let mut guard = state.ssh_process.lock().await;
+    if let Some(mut child) = guard.take() {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+    }
+}
+
+async fn start_ssh_tunnel(
+    ssh: &SshTunnelConfig,
+    remote_pg_host: &str,
+    remote_pg_port: u16,
+) -> Result<(u16, Child), String> {
+    let ssh_host = ssh
+        .host
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "SSH host is required when SSH tunneling is enabled.".to_string())?;
+
+    let ssh_port = ssh.port.unwrap_or(DEFAULT_SSH_PORT);
+    let local_port = allocate_local_port()?;
+
+    let mut cmd = Command::new("ssh");
+    cmd.arg("-N")
+        .arg("-L")
+        .arg(format!("127.0.0.1:{local_port}:{remote_pg_host}:{remote_pg_port}"))
+        .arg("-p")
+        .arg(ssh_port.to_string())
+        .arg("-o")
+        .arg("ExitOnForwardFailure=yes")
+        .arg("-o")
+        .arg("BatchMode=yes")
+        .arg("-o")
+        .arg("ConnectTimeout=10")
+        .arg("-o")
+        .arg("StrictHostKeyChecking=accept-new");
+
+    if let Some(key_path) = ssh
+        .private_key_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        cmd.arg("-i").arg(key_path);
+    }
+
+    let destination = match ssh
+        .user
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(ssh_user) => format!("{ssh_user}@{ssh_host}"),
+        None => ssh_host.to_string(),
+    };
+    cmd.arg(destination)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to launch ssh binary: {e}"))?;
+
+    let deadline = Instant::now() + SSH_TUNNEL_TIMEOUT;
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|e| format!("Failed to check SSH tunnel status: {e}"))?
+        {
+            return Err(format!(
+                "SSH tunnel exited early with status {status}. Check your SSH host, key, or ssh-agent."
+            ));
+        }
+
+        if TcpStream::connect(("127.0.0.1", local_port)).await.is_ok() {
+            return Ok((local_port, child));
+        }
+
+        if Instant::now() >= deadline {
+            let _ = child.kill().await;
+            return Err("Timed out waiting for SSH tunnel to open.".to_string());
+        }
+
+        sleep(SSH_POLL_INTERVAL).await;
+    }
+}
+
+fn build_tls_connector() -> Result<MakeTlsConnector, String> {
+    let connector = TlsConnector::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .map_err(|e| format!("Failed to initialize TLS connector: {e}"))?;
+    Ok(MakeTlsConnector::new(connector))
+}
+
+async fn connect_pg_with_ssl(
+    pg_config: &Config,
+    ssl_mode: SslMode,
+) -> Result<(Client, bool), String> {
+    match ssl_mode {
+        SslMode::Disable => {
+            let (client, connection) = pg_config
+                .connect(NoTls)
+                .await
+                .map_err(|e| format!("PostgreSQL connection failed: {e}"))?;
+            tokio::spawn(async move {
+                if let Err(err) = connection.await {
+                    eprintln!("PostgreSQL connection error: {err}");
+                }
+            });
+            Ok((client, false))
+        }
+        SslMode::Require => {
+            let tls = build_tls_connector()?;
+            let (client, connection) = pg_config
+                .connect(tls)
+                .await
+                .map_err(|e| format!("PostgreSQL SSL connection failed: {e}"))?;
+            tokio::spawn(async move {
+                if let Err(err) = connection.await {
+                    eprintln!("PostgreSQL SSL connection error: {err}");
+                }
+            });
+            Ok((client, true))
+        }
+        SslMode::Prefer => {
+            let tls = build_tls_connector()?;
+            match pg_config.connect(tls).await {
+                Ok((client, connection)) => {
+                    tokio::spawn(async move {
+                        if let Err(err) = connection.await {
+                            eprintln!("PostgreSQL SSL connection error: {err}");
+                        }
+                    });
+                    Ok((client, true))
+                }
+                Err(_) => {
+                    let (client, connection) = pg_config
+                        .connect(NoTls)
+                        .await
+                        .map_err(|e| format!("PostgreSQL connection failed: {e}"))?;
+                    tokio::spawn(async move {
+                        if let Err(err) = connection.await {
+                            eprintln!("PostgreSQL connection error: {err}");
+                        }
+                    });
+                    Ok((client, false))
+                }
+            }
+        }
+    }
+}
+
+async fn get_active_client(state: &State<'_, PgState>) -> Result<Arc<Client>, String> {
+    let guard = state.client.lock().await;
+    guard
+        .as_ref()
+        .cloned()
+        .ok_or_else(|| "Not connected to a PostgreSQL server.".to_string())
+}
+
+#[tauri::command]
+pub async fn connect_postgres(
+    config: ConnectConfig,
+    state: State<'_, PgState>,
+) -> Result<ConnectionStatus, String> {
+    *state.client.lock().await = None;
+    *state.connection_label.lock().await = None;
+    stop_ssh_tunnel(&state).await;
+
+    let remote_host = config
+        .host
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_HOST.to_string());
+    let remote_port = config.port.unwrap_or(DEFAULT_PORT);
+    let user = config
+        .user
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_USER.to_string());
+    let database = config
+        .database
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_DATABASE.to_string());
+    let ssl_mode = config.ssl_mode.unwrap_or_default();
+
+    let (target_host, target_port, ssh_child, ssh_active) = match config.ssh_tunnel {
+        Some(ref ssh) if ssh.enabled => {
+            let (local_port, child) = start_ssh_tunnel(ssh, &remote_host, remote_port).await?;
+            ("127.0.0.1".to_string(), local_port, Some(child), true)
+        }
+        _ => (remote_host.clone(), remote_port, None, false),
+    };
+
+    let mut pg_config = Config::new();
+    pg_config.host(&target_host);
+    pg_config.port(target_port);
+    pg_config.user(&user);
+    pg_config.dbname(&database);
+    if let Some(password) = config.password.filter(|s| !s.is_empty()) {
+        pg_config.password(&password);
+    }
+
+    let (client, ssl_active) = match connect_pg_with_ssl(&pg_config, ssl_mode).await {
+        Ok(res) => res,
+        Err(err) => {
+            if let Some(mut child) = ssh_child {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+            }
+            return Err(err);
+        }
+    };
+
+    let server_version = client
+        .query_one("SHOW server_version", &[])
+        .await
+        .ok()
+        .and_then(|row| row.try_get::<_, String>(0).ok());
+
+    let label = format!("{remote_host}:{remote_port}/{database}");
+
+    *state.client.lock().await = Some(Arc::new(client));
+    *state.connection_label.lock().await = Some(label.clone());
+    *state.ssh_process.lock().await = ssh_child;
+
+    Ok(ConnectionStatus {
+        connected: true,
+        label,
+        server_version,
+        ssl_active,
+        ssh_active,
+    })
+}
+
+#[tauri::command]
+pub async fn disconnect_postgres(state: State<'_, PgState>) -> Result<(), String> {
+    *state.client.lock().await = None;
+    *state.connection_label.lock().await = None;
+    stop_ssh_tunnel(&state).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_tables(state: State<'_, PgState>) -> Result<Vec<TableInfo>, String> {
+    let client = get_active_client(&state).await?;
+
+    let rows = client
+        .query(
+            "SELECT
+                n.nspname AS schema_name,
+                c.relname AS table_name,
+                GREATEST(c.reltuples, 0)::bigint AS estimated_rows
+             FROM pg_catalog.pg_class c
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+             WHERE c.relkind IN ('r', 'p', 'v', 'm')
+               AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+             ORDER BY n.nspname, c.relname",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("Failed to list tables: {e}"))?;
+
+    let tables = rows
+        .into_iter()
+        .map(|row| TableInfo {
+            schema: row.get(0),
+            name: row.get(1),
+            estimated_rows: row.get(2),
+        })
+        .collect();
+
+    Ok(tables)
+}
+
+#[tauri::command]
+pub async fn query_table_page(
+    schema: String,
+    table: String,
+    page: i64,
+    page_size: i64,
+    state: State<'_, PgState>,
+) -> Result<PaginatedTableResult, String> {
+    let client = get_active_client(&state).await?;
+    let safe_page = page.max(1);
+    let safe_page_size = page_size.clamp(1, MAX_PAGE_SIZE);
+    let offset = (safe_page - 1) * safe_page_size;
+
+    let started = Instant::now();
+
+    let est_row = client
+        .query_opt(
+            "SELECT GREATEST(c.reltuples, 0)::bigint
+             FROM pg_catalog.pg_class c
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = $1 AND c.relname = $2",
+            &[&schema, &table],
+        )
+        .await
+        .map_err(|e| format!("Failed to fetch table metadata: {e}"))?;
+
+    let estimated_total_rows = est_row.map(|r| r.get::<_, i64>(0)).unwrap_or(0);
+
+    let sql = format!(
+        "SELECT * FROM {}.{} LIMIT $1 OFFSET $2",
+        quote_ident(&schema),
+        quote_ident(&table)
+    );
+
+    let pg_rows = client
+        .query(&sql, &[&safe_page_size, &offset])
+        .await
+        .map_err(|e| format!("Failed to query table: {e}"))?;
+
+    let execution_time_ms = started.elapsed().as_secs_f64() * 1000.0;
+
+    let columns: Vec<ColumnMeta> = pg_rows
+        .first()
+        .map(|first| {
+            first
+                .columns()
+                .iter()
+                .map(|c| ColumnMeta {
+                    name: c.name().to_string(),
+                    data_type: c.type_().name().to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let rows: Vec<Vec<Value>> = pg_rows
+        .iter()
+        .map(|row| {
+            (0..row.len())
+                .map(|idx| row_value_to_json(row, idx))
+                .collect()
+        })
+        .collect();
+
+    let byte_size = serde_json::to_vec(&rows).map(|b| b.len()).unwrap_or(0);
+    let row_count = rows.len();
+
+    Ok(PaginatedTableResult {
+        schema,
+        table,
+        page: safe_page,
+        page_size: safe_page_size,
+        estimated_total_rows,
+        columns,
+        rows,
+        stats: QueryStats {
+            row_count,
+            affected_rows: None,
+            byte_size,
+            execution_time_ms,
+        },
+    })
+}
+
+#[tauri::command]
+pub async fn execute_query(
+    sql: String,
+    state: State<'_, PgState>,
+) -> Result<QueryResult, String> {
+    let trimmed = sql.trim();
+    if trimmed.is_empty() {
+        return Err("Query cannot be empty.".to_string());
+    }
+
+    let client = get_active_client(&state).await?;
+    let started = Instant::now();
+
+    let messages = client
+        .simple_query(trimmed)
+        .await
+        .map_err(|e| format!("Query error: {e}"))?;
+
+    let execution_time_ms = started.elapsed().as_secs_f64() * 1000.0;
+
+    let mut columns: Vec<ColumnMeta> = Vec::new();
+    let mut rows: Vec<Vec<Value>> = Vec::new();
+    let mut affected_rows: Option<u64> = None;
+
+    for message in messages {
+        match message {
+            SimpleQueryMessage::RowDescription(cols) => {
+                columns = cols
+                    .iter()
+                    .map(|c| ColumnMeta {
+                        name: c.name().to_string(),
+                        data_type: "text".to_string(),
+                    })
+                    .collect();
+            }
+            SimpleQueryMessage::Row(row) => {
+                if columns.is_empty() {
+                    columns = row
+                        .columns()
+                        .iter()
+                        .map(|c| ColumnMeta {
+                            name: c.name().to_string(),
+                            data_type: "text".to_string(),
+                        })
+                        .collect();
+                }
+                let values = (0..row.len())
+                    .map(|idx| match row.get(idx) {
+                        Some(val) => Value::String(val.to_string()),
+                        None => Value::Null,
+                    })
+                    .collect();
+                rows.push(values);
+            }
+            SimpleQueryMessage::CommandComplete(count) => {
+                affected_rows = Some(count);
+            }
+            _ => {}
+        }
+    }
+
+    let byte_size = serde_json::to_vec(&rows).map(|b| b.len()).unwrap_or(0);
+    let row_count = rows.len();
+
+    Ok(QueryResult {
+        columns,
+        rows,
+        stats: QueryStats {
+            row_count,
+            affected_rows,
+            byte_size,
+            execution_time_ms,
+        },
+    })
+}

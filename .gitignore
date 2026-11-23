@@ -1,0 +1,29 @@
+# OS Files
+.DS_Store
+Thumbs.db
+
+# Dependencies
+node_modules/
+
+skills/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Databases & Caches
+*.db
+*.db-wal
+*.db-shm
+
+# Build artifacts
+dist/
+dist-ssr/
+src-tauri/target/
+*.tsbuildinfo
+*.log
+
+# Local Notes & Agent Docs
+GEMINI.md
+ROADMAP.md
