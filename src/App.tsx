@@ -15,7 +15,7 @@ import {
   Sun,
   Table2,
 } from "lucide-react";
-import pebbleLogo from "@/assets/logo.webp";
+import pebbleLogo from "@/assets/logo.svg";
 import {
   connectPostgres,
   DEFAULT_DATABASE,

@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <clipPath id="stone-silhouette">
+      <path d="M 118 32 C 138 28, 158 38, 174 52 C 194 70, 214 92, 222 114 C 230 136, 222 162, 202 178 C 180 194, 146 208, 118 214 C 94 218, 72 208, 52 194 C 32 180, 24 156, 28 132 C 32 108, 52 84, 72 64 C 88 48, 102 36, 118 32 Z" />
+    </clipPath>
+
+    <linearGradient id="grad-top-ridge" x1="0%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#E4F4EB" />
+      <stop offset="65%" stop-color="#D2ECE0" />
+      <stop offset="100%" stop-color="#BCE2CE" />
+    </linearGradient>
+
+    <linearGradient id="grad-top-right-edge" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#C8E8D7" />
+      <stop offset="100%" stop-color="#A8D6BE" />
+    </linearGradient>
+
+    <linearGradient id="grad-main-face" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#B8E1CC" />
+      <stop offset="55%" stop-color="#A6D6BE" />
+      <stop offset="100%" stop-color="#96CCB1" />
+    </linearGradient>
+
+    <linearGradient id="grad-left-rim" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#CBEAD9" />
+      <stop offset="50%" stop-color="#ABD8C1" />
+      <stop offset="100%" stop-color="#8BC3A7" />
+    </linearGradient>
+
+    <linearGradient id="grad-right-facet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#A1D3BA" />
+      <stop offset="100%" stop-color="#83BC9F" />
+    </linearGradient>
+
+    <linearGradient id="grad-bottom-main" x1="0%" y1="0%" x2="100%" y2="80%">
+      <stop offset="0%" stop-color="#8FC6AA" />
+      <stop offset="100%" stop-color="#76B093" />
+    </linearGradient>
+
+    <linearGradient id="grad-bottom-right" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#84BD9F" />
+      <stop offset="100%" stop-color="#6CA588" />
+    </linearGradient>
+
+    <linearGradient id="grad-bottom-left" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#94C9AE" />
+      <stop offset="100%" stop-color="#7CB497" />
+    </linearGradient>
+
+    <radialGradient id="ambient-glow" cx="38%" cy="22%" r="68%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28" />
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0" />
+      <stop offset="100%" stop-color="#1E4633" stop-opacity="0.16" />
+    </radialGradient>
+
+    <filter id="facet-soften" x="-5%" y="-5%" width="110%" height="110%">
+      <feGaussianBlur stdDeviation="1.4" />
+    </filter>
+  </defs>
+
+  <g clip-path="url(#stone-silhouette)">
+    <rect x="0" y="0" width="256" height="256" fill="#9FD1B8" />
+
+    <g filter="url(#facet-soften)">
+      <polygon points="75,30 162,26 172,48 122,64 60,104 42,72" fill="url(#grad-top-ridge)" />
+      <polygon points="162,26 218,86 212,110 172,48" fill="url(#grad-top-right-edge)" />
+      <polygon points="42,72 60,104 82,172 52,198 20,145" fill="url(#grad-left-rim)" />
+      <polygon points="60,104 122,64 172,48 212,110 174,162 82,172" fill="url(#grad-main-face)" />
+      <polygon points="212,110 234,142 208,180 174,162" fill="url(#grad-right-facet)" />
+      <polygon points="52,198 82,172 104,220 62,216" fill="url(#grad-bottom-left)" />
+      <polygon points="82,172 174,162 152,212 104,220" fill="url(#grad-bottom-main)" />
+      <polygon points="174,162 208,180 178,204 152,212" fill="url(#grad-bottom-right)" />
+    </g>
+
+    <rect x="0" y="0" width="256" height="256" fill="url(#ambient-glow)" />
+  </g>
+
+  <path d="M 152 106 L 176 123.5 L 152 141" fill="none" stroke="#1B2A22" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" />
+</svg>
