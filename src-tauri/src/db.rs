@@ -14,7 +14,7 @@ use tokio::sync::Mutex;
 use tokio::time::sleep;
 use tokio_postgres::types::Type;
 use tokio_postgres::{Client, Config, NoTls, Row, SimpleQueryMessage};
-use tokio_postgres_native_tls::MakeTlsConnector;
+use postgres_native_tls::MakeTlsConnector;
 use uuid::Uuid;
 
 const DEFAULT_HOST: &str = "localhost";
