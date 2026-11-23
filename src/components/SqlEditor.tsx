@@ -21,8 +21,7 @@ const pebbleEditorTheme = EditorView.theme({
     fontFamily: "var(--font-mono)",
     fontSize: "12px",
     lineHeight: "1.6",
-    minHeight: "140px",
-    maxHeight: "320px",
+    height: "100%",
   },
   ".cm-scroller": {
     overflow: "auto",
@@ -178,5 +177,5 @@ export function SqlEditor({ value, onChange, onRun, tables }: SqlEditorProps) {
     });
   }, [tables]);
 
-  return <div ref={containerRef} className="w-full select-text" />;
+  return <div ref={containerRef} className="h-full w-full select-text" />;
 }

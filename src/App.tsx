@@ -175,6 +175,9 @@ export function App() {
   const [isBusy, setIsBusy] = useState(false);
   const [isRefreshingTables, setIsRefreshingTables] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useState(240);
+  const [editorHeight, setEditorHeight] = useState(180);
+  const [resizingAxis, setResizingAxis] = useState<"sidebar" | "editor" | null>(null);
 
   const allThemes = [...BUILTIN_THEMES, ...customThemes];
   const activeTheme =
@@ -208,6 +211,53 @@ export function App() {
         console.error("Failed to load Pebble app data:", err);
       });
   }, []);
+
+  const startSidebarResize = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    setResizingAxis("sidebar");
+    document.body.style.cursor = "col-resize";
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      const nextWidth = Math.min(480, Math.max(160, startWidth + (moveEvent.clientX - startX)));
+      setSidebarWidth(nextWidth);
+    };
+
+    const handleMouseUp = () => {
+      setResizingAxis(null);
+      document.body.style.cursor = "";
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+  };
+
+  const startEditorResize = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = editorHeight;
+    setResizingAxis("editor");
+    document.body.style.cursor = "row-resize";
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      const maxEditorHeight = Math.max(240, window.innerHeight - 240);
+      const nextHeight = Math.min(maxEditorHeight, Math.max(90, startHeight + (moveEvent.clientY - startY)));
+      setEditorHeight(nextHeight);
+    };
+
+    const handleMouseUp = () => {
+      setResizingAxis(null);
+      document.body.style.cursor = "";
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+  };
 
   const buildSshConfig = (): SshTunnelConfig | undefined => {
     if (!sshEnabled) {
@@ -894,6 +944,10 @@ export function App() {
                 value={connectionName}
                 onChange={(e) => setConnectionName(e.target.value)}
                 placeholder="Local Postgres"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
                 className="w-32 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
               />
             </label>
@@ -903,6 +957,10 @@ export function App() {
                 type="text"
                 value={host}
                 onChange={(e) => setHost(e.target.value)}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
                 className="w-32 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
               />
             </label>
@@ -912,6 +970,10 @@ export function App() {
                 type="text"
                 value={port}
                 onChange={(e) => setPort(e.target.value)}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
                 className="w-18 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
               />
             </label>
@@ -921,6 +983,10 @@ export function App() {
                 type="text"
                 value={user}
                 onChange={(e) => setUser(e.target.value)}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
                 className="w-24 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
               />
             </label>
@@ -931,6 +997,10 @@ export function App() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="(optional)"
+                autoComplete="new-password"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
                 className="w-28 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
               />
             </label>
@@ -940,6 +1010,10 @@ export function App() {
                 type="text"
                 value={database}
                 onChange={(e) => setDatabase(e.target.value)}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
                 className="w-26 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
               />
             </label>
@@ -1064,7 +1138,10 @@ export function App() {
       {/* Main Workspace */}
       <div className="flex min-h-0 flex-1">
         {/* Sidebar */}
-        <aside className="flex w-60 flex-col border-r border-subtle bg-app p-3">
+        <aside
+          style={{ width: sidebarWidth }}
+          className="flex shrink-0 flex-col bg-app p-3"
+        >
           <div className="mb-2 flex items-center justify-between px-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
               Tables
@@ -1127,10 +1204,24 @@ export function App() {
           </nav>
         </aside>
 
+        {/* Sidebar Resize Handle */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          title="Drag to resize sidebar (double-click to reset)"
+          onMouseDown={startSidebarResize}
+          onDoubleClick={() => setSidebarWidth(240)}
+          className={`relative w-px shrink-0 cursor-col-resize transition-colors ${
+            resizingAxis === "sidebar" ? "bg-accent" : "bg-[var(--border-subtle)] hover:bg-accent"
+          }`}
+        >
+          <div className="absolute inset-y-0 -left-1 -right-1 z-10" />
+        </div>
+
         {/* Editor + Results */}
         <main className="flex min-w-0 flex-1 flex-col">
           {/* SQL Editor */}
-          <section className="flex flex-col border-b border-subtle bg-editor">
+          <section className="flex shrink-0 flex-col bg-editor">
             <div className="flex items-center justify-between border-b border-subtle bg-surface px-4 py-2">
               <span className="text-xs font-medium text-accent-text">
                 {activeTable
@@ -1178,13 +1269,29 @@ export function App() {
                 </button>
               </div>
             </div>
-            <SqlEditor
-              value={sql}
-              onChange={setSql}
-              onRun={() => void handleRunQuery()}
-              tables={tables}
-            />
+            <div style={{ height: editorHeight }} className="min-h-0 overflow-hidden">
+              <SqlEditor
+                value={sql}
+                onChange={setSql}
+                onRun={() => void handleRunQuery()}
+                tables={tables}
+              />
+            </div>
           </section>
+
+          {/* Editor / Results Resize Handle */}
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            title="Drag to resize editor (double-click to reset)"
+            onMouseDown={startEditorResize}
+            onDoubleClick={() => setEditorHeight(180)}
+            className={`relative h-px shrink-0 cursor-row-resize transition-colors ${
+              resizingAxis === "editor" ? "bg-accent" : "bg-[var(--border-subtle)] hover:bg-accent"
+            }`}
+          >
+            <div className="absolute inset-x-0 -top-1 -bottom-1 z-10" />
+          </div>
 
           {/* Error Banner */}
           {errorMessage && (
