@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { basicSetup } from "codemirror";
 import { PostgreSQL, sql as sqlLang } from "@codemirror/lang-sql";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
@@ -12,6 +12,7 @@ interface SqlEditorProps {
   onChange: (nextValue: string) => void;
   onRun: () => void;
   tables: TableInfo[];
+  activeTable?: TableInfo | null;
 }
 
 const pebbleEditorTheme = EditorView.theme({
@@ -60,11 +61,58 @@ const pebbleEditorTheme = EditorView.theme({
     backgroundColor: "var(--bg-surface)",
     border: "1px solid var(--border-subtle)",
     color: "var(--text-primary)",
-    borderRadius: "6px",
+    borderRadius: "8px",
+    boxShadow: "0 12px 32px rgba(0, 0, 0, 0.35)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete": {
+    padding: "4px",
+    fontFamily: "var(--font-mono)",
+    fontSize: "12px",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": {
+    fontFamily: "var(--font-mono)",
+    maxHeight: "220px",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    padding: "4px 8px",
+    borderRadius: "5px",
+    color: "var(--text-primary)",
+    cursor: "pointer",
   },
   ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": {
     backgroundColor: "var(--accent-soft)",
     color: "var(--accent-text)",
+  },
+  ".cm-completionMatchedText": {
+    textDecoration: "none",
+    color: "var(--accent-text)",
+    fontWeight: "600",
+  },
+  ".cm-completionIcon": {
+    fontSize: "10px",
+    width: "14px",
+    textAlign: "center",
+    opacity: "0.7",
+    paddingRight: "0",
+  },
+  ".cm-completionIcon-keyword::after": {
+    content: "'KW'",
+    fontFamily: "var(--font-sans)",
+    fontWeight: "600",
+    fontSize: "9px",
+    color: "var(--syntax-keyword)",
+  },
+  ".cm-completionIcon-keyword": {
+    width: "20px",
+  },
+  ".cm-completionDetail": {
+    marginLeft: "auto",
+    fontSize: "11px",
+    color: "var(--text-muted)",
+    fontStyle: "normal",
   },
 });
 
@@ -91,7 +139,51 @@ function buildSchemaMap(tables: TableInfo[]): Record<string, string[]> {
   return schemaMap;
 }
 
-export function SqlEditor({ value, onChange, onRun, tables }: SqlEditorProps) {
+function resolveDefaultTarget(
+  tables: TableInfo[],
+  activeTable: TableInfo | null | undefined,
+  sqlText: string,
+): { schema: string; table: string } | undefined {
+  if (activeTable) {
+    return { schema: activeTable.schema, table: activeTable.name };
+  }
+  const fromMatch = sqlText.match(
+    /\bFROM\s+(?:(?:"([^"]+)"|([a-zA-Z_][\w$]*))\.)?(?:"([^"]+)"|([a-zA-Z_][\w$]*))/i,
+  );
+  if (!fromMatch) return undefined;
+  const schema = fromMatch[1] ?? fromMatch[2];
+  const table = fromMatch[3] ?? fromMatch[4];
+  if (!table) return undefined;
+  const matched = tables.find(
+    (t) =>
+      t.name === table && (!schema || t.schema === schema),
+  );
+  return matched ? { schema: matched.schema, table: matched.name } : undefined;
+}
+
+function buildSqlExtension(
+  tables: TableInfo[],
+  defaultTarget?: { schema: string; table: string },
+) {
+  return sqlLang({
+    dialect: PostgreSQL,
+    schema: buildSchemaMap(tables),
+    defaultSchema: defaultTarget?.schema ?? "public",
+    defaultTable: defaultTarget?.table,
+    upperCaseKeywords: true,
+  });
+}
+
+export function SqlEditor({
+  value,
+  onChange,
+  onRun,
+  tables,
+  activeTable,
+}: SqlEditorProps) {
+  const defaultTarget = resolveDefaultTarget(tables, activeTable, value);
+  const defaultSchema = defaultTarget?.schema;
+  const defaultTable = defaultTarget?.table;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const sqlCompartmentRef = useRef(new Compartment());
@@ -113,10 +205,7 @@ export function SqlEditor({ value, onChange, onRun, tables }: SqlEditorProps) {
         pebbleEditorTheme,
         syntaxHighlighting(pebbleHighlightStyle),
         sqlCompartmentRef.current.of(
-          sqlLang({
-            dialect: PostgreSQL,
-            schema: buildSchemaMap(tables),
-          }),
+          buildSqlExtension(tables, defaultTarget),
         ),
         Prec.highest(
           keymap.of([
@@ -127,11 +216,100 @@ export function SqlEditor({ value, onChange, onRun, tables }: SqlEditorProps) {
                 return true;
               },
             },
+            {
+              key: "Mod-d",
+              run: (view) => {
+                const { from, to, empty } = view.state.selection.main;
+                if (!empty) {
+                  const selected = view.state.sliceDoc(from, to);
+                  view.dispatch({
+                    changes: { from: to, to, insert: selected },
+                    selection: { anchor: to, head: to + selected.length },
+                  });
+                  return true;
+                }
+                const line = view.state.doc.lineAt(from);
+                const colOffset = from - line.from;
+                view.dispatch({
+                  changes: {
+                    from: line.to,
+                    to: line.to,
+                    insert: `\n${line.text}`,
+                  },
+                  selection: {
+                    anchor: line.to + 1 + colOffset,
+                  },
+                });
+                return true;
+              },
+            },
+            {
+              key: "Mod-x",
+              run: (view) => {
+                const { from, to, empty } = view.state.selection.main;
+                if (!empty) {
+                  const selected = view.state.sliceDoc(from, to);
+                  void navigator.clipboard?.writeText(selected);
+                  view.dispatch({
+                    changes: { from, to, insert: "" },
+                    selection: { anchor: from },
+                  });
+                  return true;
+                }
+                const line = view.state.doc.lineAt(from);
+                const deleteFrom = line.from;
+                const deleteTo =
+                  line.to < view.state.doc.length ? line.to + 1 : line.to;
+                const cutText = `${line.text}\n`;
+                void navigator.clipboard?.writeText(cutText);
+                view.dispatch({
+                  changes: { from: deleteFrom, to: deleteTo, insert: "" },
+                  selection: {
+                    anchor: Math.min(deleteFrom, view.state.doc.length - (deleteTo - deleteFrom)),
+                  },
+                });
+                return true;
+              },
+            },
           ]),
         ),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             onChangeRef.current(update.state.doc.toString());
+
+            const isUserInput = update.transactions.some(
+              (tr) => tr.isUserEvent("input.type") || tr.isUserEvent("input.paste"),
+            );
+            if (isUserInput) {
+              const isPaste = update.transactions.some((tr) =>
+                tr.isUserEvent("input.paste"),
+              );
+              const cursorPos = update.state.selection.main.head;
+              const doc = update.state.doc;
+              const changes: Array<{ from: number; to: number; insert: string }> = [];
+
+              syntaxTree(update.state).iterate({
+                enter(node) {
+                  if (node.name !== "Keyword") return;
+                  if (!isPaste && cursorPos >= node.from && cursorPos <= node.to) {
+                    return;
+                  }
+                  const text = doc.sliceString(node.from, node.to);
+                  const upper = text.toUpperCase();
+                  if (text !== upper) {
+                    changes.push({ from: node.from, to: node.to, insert: upper });
+                  }
+                },
+              });
+
+              if (changes.length > 0) {
+                queueMicrotask(() => {
+                  if (viewRef.current === update.view) {
+                    update.view.dispatch({ changes });
+                  }
+                });
+              }
+            }
           }
         }),
       ],
@@ -169,13 +347,15 @@ export function SqlEditor({ value, onChange, onRun, tables }: SqlEditorProps) {
     }
     view.dispatch({
       effects: sqlCompartmentRef.current.reconfigure(
-        sqlLang({
-          dialect: PostgreSQL,
-          schema: buildSchemaMap(tables),
-        }),
+        buildSqlExtension(
+          tables,
+          defaultSchema && defaultTable
+            ? { schema: defaultSchema, table: defaultTable }
+            : undefined,
+        ),
       ),
     });
-  }, [tables]);
+  }, [tables, defaultSchema, defaultTable]);
 
   return <div ref={containerRef} className="h-full w-full select-text" />;
 }

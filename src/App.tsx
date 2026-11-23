@@ -1875,6 +1875,7 @@ export function App() {
                 onChange={setSql}
                 onRun={() => void handleRunQuery()}
                 tables={tables}
+                activeTable={activeTable}
               />
             </div>
           </section>

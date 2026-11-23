@@ -196,6 +196,16 @@ fn format_pg_error(prefix: &str, err: &tokio_postgres::Error) -> String {
         if let Some(hint) = db_err.hint() {
             msg.push_str(&format!(" (Hint: {hint})"));
         }
+        if let Some(pos) = db_err.position() {
+            match pos {
+                tokio_postgres::error::ErrorPosition::Original(offset) => {
+                    msg.push_str(&format!(" [at char {offset}]"));
+                }
+                tokio_postgres::error::ErrorPosition::Internal { position, .. } => {
+                    msg.push_str(&format!(" [internal char {position}]"));
+                }
+            }
+        }
         msg
     } else if let Some(source) = std::error::Error::source(err) {
         format!("{prefix}: {err} ({source})")
@@ -625,7 +635,7 @@ pub async fn list_tables(state: State<'_, PgState>) -> Result<Vec<TableInfo>, St
             &[],
         )
         .await
-        .map_err(|e| format!("Failed to list tables: {e}"))?;
+        .map_err(|e| format_pg_error("Failed to list tables", &e))?;
 
     let col_rows = client
         .query(
@@ -644,7 +654,7 @@ pub async fn list_tables(state: State<'_, PgState>) -> Result<Vec<TableInfo>, St
             &[],
         )
         .await
-        .map_err(|e| format!("Failed to list table columns: {e}"))?;
+        .map_err(|e| format_pg_error("Failed to list table columns", &e))?;
 
     let mut columns_by_table: std::collections::HashMap<(String, String), Vec<String>> =
         std::collections::HashMap::new();
@@ -703,7 +713,7 @@ pub async fn query_table_page(
             &[&schema, &table],
         )
         .await
-        .map_err(|e| format!("Failed to fetch table metadata: {e}"))?;
+        .map_err(|e| format_pg_error("Failed to fetch table metadata", &e))?;
 
     let estimated_total_rows = est_row.map(|r| r.get::<_, i64>(0)).unwrap_or(0);
 
@@ -721,7 +731,7 @@ pub async fn query_table_page(
             &[&schema, &table],
         )
         .await
-        .map_err(|e| format!("Failed to fetch primary keys: {e}"))?;
+        .map_err(|e| format_pg_error("Failed to fetch primary keys", &e))?;
 
     let primary_key_columns: Vec<String> = pk_rows.into_iter().map(|r| r.get(0)).collect();
 
@@ -734,7 +744,7 @@ pub async fn query_table_page(
     let pg_rows = client
         .query(&sql, &[&safe_page_size, &offset])
         .await
-        .map_err(|e| format!("Failed to query table: {e}"))?;
+        .map_err(|e| format_pg_error("Failed to query table", &e))?;
 
     let execution_time_ms = started.elapsed().as_secs_f64() * 1000.0;
 
@@ -809,7 +819,7 @@ pub async fn commit_table_edits(
             &[&schema, &table],
         )
         .await
-        .map_err(|e| format!("Failed to resolve column types: {e}"))?;
+        .map_err(|e| format_pg_error("Failed to resolve column types", &e))?;
 
     let mut col_types: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for row in type_rows {
@@ -819,7 +829,7 @@ pub async fn commit_table_edits(
     client
         .batch_execute("BEGIN")
         .await
-        .map_err(|e| format!("Failed to begin transaction: {e}"))?;
+        .map_err(|e| format_pg_error("Failed to begin transaction", &e))?;
 
     let mut updated_rows: u64 = 0;
     let qualified_table = format!("{}.{}", quote_ident(&schema), quote_ident(&table));
@@ -886,7 +896,7 @@ pub async fn commit_table_edits(
     client
         .batch_execute("COMMIT")
         .await
-        .map_err(|e| format!("Failed to commit transaction: {e}"))?;
+        .map_err(|e| format_pg_error("Failed to commit transaction", &e))?;
 
     Ok(CommitEditsResult {
         updated_rows,
@@ -910,7 +920,7 @@ pub async fn execute_query(
     let messages = client
         .simple_query(trimmed)
         .await
-        .map_err(|e| format!("Query error: {e}"))?;
+        .map_err(|e| format_pg_error("Query error", &e))?;
 
     let execution_time_ms = started.elapsed().as_secs_f64() * 1000.0;
 
@@ -1024,12 +1034,12 @@ pub async fn explain_query(
     let row = client
         .query_one(&explain_sql, &[])
         .await
-        .map_err(|e| format!("EXPLAIN error: {e}"))?;
+        .map_err(|e| format_pg_error("EXPLAIN error", &e))?;
 
     let execution_time_ms = started.elapsed().as_secs_f64() * 1000.0;
     let plan_json: Value = row
         .try_get(0)
-        .map_err(|e| format!("Failed to read EXPLAIN JSON: {e}"))?;
+        .map_err(|e| format_pg_error("Failed to read EXPLAIN JSON", &e))?;
 
     let top = plan_json.as_array().and_then(|arr| arr.first());
     let planning_time_ms = top
@@ -1073,7 +1083,7 @@ pub async fn list_server_activity(state: State<'_, PgState>) -> Result<Vec<Activ
             &[],
         )
         .await
-        .map_err(|e| format!("Failed to query pg_stat_activity: {e}"))?;
+        .map_err(|e| format_pg_error("Failed to query pg_stat_activity", &e))?;
 
     let sessions = rows
         .into_iter()
@@ -1098,7 +1108,7 @@ pub async fn cancel_backend_query(pid: i32, state: State<'_, PgState>) -> Result
     let row = client
         .query_one("SELECT pg_catalog.pg_cancel_backend($1)", &[&pid])
         .await
-        .map_err(|e| format!("Failed to cancel query for PID {pid}: {e}"))?;
+        .map_err(|e| format_pg_error(&format!("Failed to cancel query for PID {pid}"), &e))?;
     let cancelled: bool = row.get(0);
     Ok(cancelled)
 }
