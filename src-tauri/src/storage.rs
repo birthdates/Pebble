@@ -69,9 +69,39 @@ pub struct EditorGridColors {
     pub syntax_keyword: String,
     pub syntax_type: String,
     pub syntax_string: String,
+    #[serde(default = "default_syntax_number")]
+    pub syntax_number: String,
+    #[serde(default = "default_syntax_function")]
+    pub syntax_function: String,
+    #[serde(default = "default_syntax_operator")]
+    pub syntax_operator: String,
+    #[serde(default = "default_syntax_comment")]
+    pub syntax_comment: String,
+    #[serde(default = "default_syntax_identifier")]
+    pub syntax_identifier: String,
     pub status_connected: String,
     pub status_warning: String,
     pub status_error: String,
+}
+
+fn default_syntax_number() -> String {
+    "#d19a66".to_string()
+}
+
+fn default_syntax_function() -> String {
+    "#79c0ff".to_string()
+}
+
+fn default_syntax_operator() -> String {
+    "#8f9994".to_string()
+}
+
+fn default_syntax_comment() -> String {
+    "#68736d".to_string()
+}
+
+fn default_syntax_identifier() -> String {
+    "#e6ebe8".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

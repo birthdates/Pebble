@@ -40,12 +40,20 @@ const EDITOR_GRID_FIELDS: Array<{
   { key: "bgGridRowHover", label: "Row Hover" },
   { key: "textGridCell", label: "Cell Text" },
   { key: "textNullBadge", label: "NULL Badge Text" },
-  { key: "syntaxKeyword", label: "SQL Keywords" },
-  { key: "syntaxType", label: "SQL Types" },
-  { key: "syntaxString", label: "SQL Strings" },
   { key: "statusConnected", label: "Connected Status" },
   { key: "statusWarning", label: "Slow Query Warning" },
   { key: "statusError", label: "SQL Error" },
+];
+
+const SYNTAX_FIELDS: Array<{ key: keyof EditorGridColors; label: string }> = [
+  { key: "syntaxKeyword", label: "Keywords (SELECT, FROM)" },
+  { key: "syntaxType", label: "Types (int4, uuid)" },
+  { key: "syntaxString", label: "Strings ('active')" },
+  { key: "syntaxNumber", label: "Numbers (42, 50)" },
+  { key: "syntaxFunction", label: "Functions (count, now)" },
+  { key: "syntaxOperator", label: "Operators (::, !=)" },
+  { key: "syntaxComment", label: "Comments (-- note)" },
+  { key: "syntaxIdentifier", label: "Identifiers (users.id)" },
 ];
 
 function ColorField({
@@ -256,7 +264,50 @@ export function ThemeModal({
                 </div>
               </div>
 
-              {/* Split Editor: Section 1 (App UI) & Section 2 (SQL Editor & Data Grid) */}
+              {/* Live SQL Syntax Preview */}
+              <div className="overflow-hidden rounded-lg border border-subtle bg-editor">
+                <div className="border-b border-subtle bg-grid-header px-3 py-1.5 text-[11px] font-medium text-muted">
+                  Live SQL Syntax Preview
+                </div>
+                <pre className="overflow-x-auto px-4 py-3 font-mono text-xs leading-6">
+                  <code>
+                    <span className="italic text-syntax-comment">
+                      -- Preview syntax &amp; editor colors
+                    </span>
+                    {"\n"}
+                    <span className="font-semibold text-syntax-keyword">
+                      SELECT
+                    </span>{" "}
+                    <span className="text-syntax-function">count</span>
+                    <span className="text-syntax-operator">(</span>
+                    <span className="text-syntax-identifier">id</span>
+                    <span className="text-syntax-operator">),</span>{" "}
+                    <span className="text-syntax-identifier">created_at</span>
+                    <span className="text-syntax-operator">::</span>
+                    <span className="text-syntax-type">timestamptz</span>
+                    {"\n"}
+                    <span className="font-semibold text-syntax-keyword">
+                      FROM
+                    </span>{" "}
+                    <span className="text-syntax-identifier">public.users</span>{" "}
+                    <span className="font-semibold text-syntax-keyword">
+                      WHERE
+                    </span>{" "}
+                    <span className="text-syntax-identifier">role</span>{" "}
+                    <span className="text-syntax-operator">!=</span>{" "}
+                    <span className="text-syntax-string">&apos;guest&apos;</span>{" "}
+                    <span className="font-semibold text-syntax-keyword">
+                      AND
+                    </span>{" "}
+                    <span className="text-syntax-identifier">id</span>{" "}
+                    <span className="text-syntax-operator">&gt;</span>{" "}
+                    <span className="text-syntax-number">42</span>
+                    <span className="text-syntax-operator">;</span>
+                  </code>
+                </pre>
+              </div>
+
+              {/* Split Editor: Section 1 (App UI) & Section 2 (SQL Editor, Syntax & Data Grid) */}
               <div className="grid gap-5 md:grid-cols-2">
                 <section className="flex flex-col gap-2">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-accent-text">
@@ -274,19 +325,37 @@ export function ThemeModal({
                   </div>
                 </section>
 
-                <section className="flex flex-col gap-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-accent-text">
-                    2. SQL Editor &amp; Data Grid
-                  </h3>
-                  <div className="flex flex-col gap-1.5">
-                    {EDITOR_GRID_FIELDS.map((field) => (
-                      <ColorField
-                        key={field.key}
-                        label={field.label}
-                        value={draft.editorGrid[field.key]}
-                        onChange={(val) => updateEditorGrid(field.key, val)}
-                      />
-                    ))}
+                <section className="flex flex-col gap-4">
+                  <div className="flex flex-col gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-accent-text">
+                      2. SQL Editor &amp; Data Grid
+                    </h3>
+                    <div className="flex flex-col gap-1.5">
+                      {EDITOR_GRID_FIELDS.map((field) => (
+                        <ColorField
+                          key={field.key}
+                          label={field.label}
+                          value={draft.editorGrid[field.key]}
+                          onChange={(val) => updateEditorGrid(field.key, val)}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-2">
+                    <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                      Code Syntax Highlighting
+                    </h4>
+                    <div className="flex flex-col gap-1.5">
+                      {SYNTAX_FIELDS.map((field) => (
+                        <ColorField
+                          key={field.key}
+                          label={field.label}
+                          value={draft.editorGrid[field.key]}
+                          onChange={(val) => updateEditorGrid(field.key, val)}
+                        />
+                      ))}
+                    </div>
                   </div>
                 </section>
               </div>

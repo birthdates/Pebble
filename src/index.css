@@ -29,6 +29,11 @@
   --syntax-keyword: #2e6f49;
   --syntax-type: #7c4dff;
   --syntax-string: #b88a2e;
+  --syntax-number: #c2590a;
+  --syntax-function: #0969da;
+  --syntax-operator: #57606a;
+  --syntax-comment: #68736d;
+  --syntax-identifier: #1c211e;
 
   --status-connected: #2e6f49;
   --status-warning: #b88a2e;
@@ -62,6 +67,11 @@
   --syntax-keyword: #98d8aa;
   --syntax-type: #c6a0f6;
   --syntax-string: #e5c07b;
+  --syntax-number: #d19a66;
+  --syntax-function: #79c0ff;
+  --syntax-operator: #8f9994;
+  --syntax-comment: #68736d;
+  --syntax-identifier: #e6ebe8;
 
   --status-connected: #98d8aa;
   --status-warning: #e5c07b;
@@ -96,6 +106,11 @@
   --color-syntax-keyword: var(--syntax-keyword);
   --color-syntax-type: var(--syntax-type);
   --color-syntax-string: var(--syntax-string);
+  --color-syntax-number: var(--syntax-number);
+  --color-syntax-function: var(--syntax-function);
+  --color-syntax-operator: var(--syntax-operator);
+  --color-syntax-comment: var(--syntax-comment);
+  --color-syntax-identifier: var(--syntax-identifier);
 
   --font-display: "Bricolage Grotesque Variable", sans-serif;
   --font-sans: "DM Sans Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
