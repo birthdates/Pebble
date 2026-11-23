@@ -169,6 +169,19 @@ pub struct CommitEditsResult {
     pub execution_time_ms: f64,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivitySession {
+    pub pid: i32,
+    pub usename: String,
+    pub datname: String,
+    pub application_name: String,
+    pub state: String,
+    pub wait_event: Option<String>,
+    pub duration_ms: f64,
+    pub query: String,
+}
+
 fn quote_ident(ident: &str) -> String {
     format!("\"{}\"", ident.replace('"', "\"\""))
 }
@@ -1007,4 +1020,60 @@ pub async fn explain_query(
         planning_time_ms,
         actual_execution_time_ms,
     })
+}
+
+#[tauri::command]
+pub async fn list_server_activity(state: State<'_, PgState>) -> Result<Vec<ActivitySession>, String> {
+    let client = get_active_client(&state).await?;
+
+    let rows = client
+        .query(
+            "SELECT
+                pid,
+                COALESCE(usename, '')::text AS usename,
+                COALESCE(datname, '')::text AS datname,
+                COALESCE(application_name, '')::text AS application_name,
+                COALESCE(state, 'unknown')::text AS state,
+                wait_event::text AS wait_event,
+                COALESCE(
+                    EXTRACT(EPOCH FROM (clock_timestamp() - COALESCE(query_start, xact_start, backend_start))) * 1000.0,
+                    0.0
+                )::double precision AS duration_ms,
+                COALESCE(query, '')::text AS query
+             FROM pg_catalog.pg_stat_activity
+             WHERE pid <> pg_backend_pid()
+               AND backend_type = 'client backend'
+             ORDER BY (state = 'active') DESC, duration_ms DESC
+             LIMIT 100",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("Failed to query pg_stat_activity: {e}"))?;
+
+    let sessions = rows
+        .into_iter()
+        .map(|row| ActivitySession {
+            pid: row.get(0),
+            usename: row.get(1),
+            datname: row.get(2),
+            application_name: row.get(3),
+            state: row.get(4),
+            wait_event: row.get(5),
+            duration_ms: row.get(6),
+            query: row.get(7),
+        })
+        .collect();
+
+    Ok(sessions)
+}
+
+#[tauri::command]
+pub async fn cancel_backend_query(pid: i32, state: State<'_, PgState>) -> Result<bool, String> {
+    let client = get_active_client(&state).await?;
+    let row = client
+        .query_one("SELECT pg_catalog.pg_cancel_backend($1)", &[&pid])
+        .await
+        .map_err(|e| format!("Failed to cancel query for PID {pid}: {e}"))?;
+    let cancelled: bool = row.get(0);
+    Ok(cancelled)
 }

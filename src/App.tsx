@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  Activity,
   Bookmark,
   ChevronLeft,
   ChevronRight,
@@ -30,6 +31,7 @@ import {
 } from "@/components/CellInspectorDrawer";
 import { QueryHistoryDrawer } from "@/components/QueryHistoryDrawer";
 import { QueryPlanView } from "@/components/QueryPlanView";
+import { ServerActivityModal } from "@/components/ServerActivityModal";
 import { SettingsModal } from "@/components/SettingsModal";
 import { SqlEditor } from "@/components/SqlEditor";
 import {
@@ -121,6 +123,7 @@ export function App() {
   const [showThemeModal, setShowThemeModal] = useState(false);
   const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showActivityModal, setShowActivityModal] = useState(false);
   const [inspectedCell, setInspectedCell] = useState<InspectedCell | null>(
     null,
   );
@@ -737,15 +740,25 @@ export function App() {
 
         <div className="flex items-center gap-2">
           {connection?.connected && (
-            <button
-              type="button"
-              onClick={() => void handleDisconnect()}
-              disabled={isBusy}
-              className="flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-elevated hover:text-primary disabled:opacity-50"
-            >
-              <PlugZap className="h-3.5 w-3.5" />
-              <span>Disconnect</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setShowActivityModal(true)}
+                className="flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-elevated hover:text-primary"
+              >
+                <Activity className="h-3.5 w-3.5 text-accent-text" />
+                <span>Activity</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDisconnect()}
+                disabled={isBusy}
+                className="flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-elevated hover:text-primary disabled:opacity-50"
+              >
+                <PlugZap className="h-3.5 w-3.5" />
+                <span>Disconnect</span>
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -1494,6 +1507,13 @@ export function App() {
           settings={settings}
           onSave={handleSaveSettings}
           onClose={() => setShowSettingsModal(false)}
+        />
+      )}
+
+      {showActivityModal && (
+        <ServerActivityModal
+          slowQueryThresholdMs={settings.slowQueryThresholdMs}
+          onClose={() => setShowActivityModal(false)}
         />
       )}
 

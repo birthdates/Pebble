@@ -131,6 +131,17 @@ export interface CommitEditsResult {
   executionTimeMs: number;
 }
 
+export interface ActivitySession {
+  pid: number;
+  usename: string;
+  datname: string;
+  applicationName: string;
+  state: string;
+  waitEvent: string | null;
+  durationMs: number;
+  query: string;
+}
+
 export interface SavedConnection {
   id: string;
   name: string;
@@ -270,6 +281,14 @@ export async function executeQuery(
 
 export async function explainQuery(sql: string): Promise<ExplainResult> {
   return invoke<ExplainResult>("explain_query", { sql });
+}
+
+export async function listServerActivity(): Promise<ActivitySession[]> {
+  return invoke<ActivitySession[]>("list_server_activity");
+}
+
+export async function cancelBackendQuery(pid: number): Promise<boolean> {
+  return invoke<boolean>("cancel_backend_query", { pid });
 }
 
 export async function loadAppData(): Promise<AppData> {
