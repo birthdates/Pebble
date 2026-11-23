@@ -212,6 +212,21 @@ export function App() {
       });
   }, []);
 
+  useEffect(() => {
+    if (!editingCell) {
+      return;
+    }
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setEditingCell(null);
+      }
+    };
+    window.addEventListener("keydown", handleEscape, true);
+    return () => window.removeEventListener("keydown", handleEscape, true);
+  }, [editingCell]);
+
   const startSidebarResize = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
     const startX = e.clientX;
@@ -1459,12 +1474,17 @@ export function App() {
                                   type="text"
                                   autoFocus
                                   value={editingCell.draftValue}
+                                  autoComplete="off"
+                                  autoCorrect="off"
+                                  autoCapitalize="off"
+                                  spellCheck={false}
                                   onChange={(e) =>
                                     setEditingCell({
                                       ...editingCell,
                                       draftValue: e.target.value,
                                     })
                                   }
+                                  onBlur={() => setEditingCell(null)}
                                   onKeyDown={(e) => {
                                     if (e.key === "Enter") {
                                       e.preventDefault();
@@ -1476,6 +1496,7 @@ export function App() {
                                       setEditingCell(null);
                                     } else if (e.key === "Escape") {
                                       e.preventDefault();
+                                      e.stopPropagation();
                                       setEditingCell(null);
                                     }
                                   }}
@@ -1483,6 +1504,7 @@ export function App() {
                                 />
                                 <button
                                   type="button"
+                                  onMouseDown={(e) => e.preventDefault()}
                                   onClick={() => {
                                     stageCellEdit(rowIdx, cellIdx, null);
                                     setEditingCell(null);
