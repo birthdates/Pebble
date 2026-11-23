@@ -56,9 +56,15 @@ export interface QueryStats {
   executionTimeMs: number;
 }
 
-export interface QueryResult {
+export interface StatementResult {
+  statementIndex: number;
   columns: ColumnMeta[];
   rows: unknown[][];
+  stats: QueryStats;
+}
+
+export interface ScriptExecutionResult {
+  results: StatementResult[];
   stats: QueryStats;
 }
 
@@ -167,8 +173,10 @@ export async function queryTablePage(
   });
 }
 
-export async function executeQuery(sql: string): Promise<QueryResult> {
-  return invoke<QueryResult>("execute_query", { sql });
+export async function executeQuery(
+  sql: string,
+): Promise<ScriptExecutionResult> {
+  return invoke<ScriptExecutionResult>("execute_query", { sql });
 }
 
 export async function loadAppData(): Promise<AppData> {

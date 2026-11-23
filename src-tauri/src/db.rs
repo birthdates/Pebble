@@ -109,9 +109,17 @@ pub struct QueryStats {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct QueryResult {
+pub struct StatementResult {
+    pub statement_index: usize,
     pub columns: Vec<ColumnMeta>,
     pub rows: Vec<Vec<Value>>,
+    pub stats: QueryStats,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptExecutionResult {
+    pub results: Vec<StatementResult>,
     pub stats: QueryStats,
 }
 
@@ -648,7 +656,7 @@ pub async fn query_table_page(
 pub async fn execute_query(
     sql: String,
     state: State<'_, PgState>,
-) -> Result<QueryResult, String> {
+) -> Result<ScriptExecutionResult, String> {
     let trimmed = sql.trim();
     if trimmed.is_empty() {
         return Err("Query cannot be empty.".to_string());
@@ -664,9 +672,9 @@ pub async fn execute_query(
 
     let execution_time_ms = started.elapsed().as_secs_f64() * 1000.0;
 
+    let mut results: Vec<StatementResult> = Vec::new();
     let mut columns: Vec<ColumnMeta> = Vec::new();
     let mut rows: Vec<Vec<Value>> = Vec::new();
-    let mut affected_rows: Option<u64> = None;
 
     for message in messages {
         match message {
@@ -699,22 +707,54 @@ pub async fn execute_query(
                 rows.push(values);
             }
             SimpleQueryMessage::CommandComplete(count) => {
-                affected_rows = Some(count);
+                let byte_size = serde_json::to_vec(&rows).map(|b| b.len()).unwrap_or(0);
+                let row_count = rows.len();
+                results.push(StatementResult {
+                    statement_index: results.len() + 1,
+                    columns: std::mem::take(&mut columns),
+                    rows: std::mem::take(&mut rows),
+                    stats: QueryStats {
+                        row_count,
+                        affected_rows: Some(count),
+                        byte_size,
+                        execution_time_ms,
+                    },
+                });
             }
             _ => {}
         }
     }
 
-    let byte_size = serde_json::to_vec(&rows).map(|b| b.len()).unwrap_or(0);
-    let row_count = rows.len();
+    if !columns.is_empty() || !rows.is_empty() {
+        let byte_size = serde_json::to_vec(&rows).map(|b| b.len()).unwrap_or(0);
+        let row_count = rows.len();
+        results.push(StatementResult {
+            statement_index: results.len() + 1,
+            columns,
+            rows,
+            stats: QueryStats {
+                row_count,
+                affected_rows: None,
+                byte_size,
+                execution_time_ms,
+            },
+        });
+    }
 
-    Ok(QueryResult {
-        columns,
-        rows,
+    let total_row_count: usize = results.iter().map(|r| r.stats.row_count).sum();
+    let total_byte_size: usize = results.iter().map(|r| r.stats.byte_size).sum();
+    let total_affected: u64 = results
+        .iter()
+        .filter_map(|r| r.stats.affected_rows)
+        .sum();
+    let has_affected = results.iter().any(|r| r.stats.affected_rows.is_some());
+
+    Ok(ScriptExecutionResult {
+        results,
         stats: QueryStats {
-            row_count,
-            affected_rows,
-            byte_size,
+            row_count: total_row_count,
+            affected_rows: if has_affected { Some(total_affected) } else { None },
+            byte_size: total_byte_size,
             execution_time_ms,
         },
     })

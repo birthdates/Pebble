@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useState } from "react";
 import {
   Bookmark,
   ChevronLeft,
@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import pebbleLogo from "@/assets/logo.svg";
+import { SqlEditor } from "@/components/SqlEditor";
 import { ThemeModal } from "@/components/ThemeModal";
 import {
   applyThemeToDocument,
@@ -60,6 +61,7 @@ import {
   type SavedConnection,
   type SslMode,
   type SshTunnelConfig,
+  type StatementResult,
   type TableInfo,
 } from "@/lib/tauri";
 
@@ -111,6 +113,8 @@ export function App() {
   const [activeTable, setActiveTable] = useState<TableInfo | null>(null);
 
   const [sql, setSql] = useState(INITIAL_SQL);
+  const [scriptResults, setScriptResults] = useState<StatementResult[]>([]);
+  const [activeResultIndex, setActiveResultIndex] = useState(0);
   const [columns, setColumns] = useState<ColumnMeta[]>([]);
   const [rows, setRows] = useState<unknown[][]>([]);
   const [stats, setStats] = useState<QueryStats | null>(null);
@@ -358,6 +362,8 @@ export function App() {
       setConnection(null);
       setTables([]);
       setActiveTable(null);
+      setScriptResults([]);
+      setActiveResultIndex(0);
       setColumns([]);
       setRows([]);
       setStats(null);
@@ -381,6 +387,8 @@ export function App() {
         settings.defaultPageSize,
       );
       setActiveTable(table);
+      setScriptResults([]);
+      setActiveResultIndex(0);
       setPage(result.page);
       setEstimatedTotalRows(result.estimatedTotalRows);
       setColumns(result.columns);
@@ -396,6 +404,13 @@ export function App() {
     }
   };
 
+  const selectScriptResult = (results: StatementResult[], index: number) => {
+    const target = results[index];
+    setActiveResultIndex(index);
+    setColumns(target ? target.columns : []);
+    setRows(target ? target.rows : []);
+  };
+
   const handleRunQuery = async () => {
     if (!isTauriRuntime()) {
       setErrorMessage(
@@ -407,23 +422,28 @@ export function App() {
     setIsBusy(true);
     setErrorMessage(null);
     try {
-      const result = await executeQuery(sql);
+      const script = await executeQuery(sql);
       setActiveTable(null);
       setEstimatedTotalRows(null);
-      setColumns(result.columns);
-      setRows(result.rows);
-      setStats(result.stats);
+      setScriptResults(script.results);
+      setStats(script.stats);
+      if (script.results.length > 0) {
+        const lastWithRows = script.results.findIndex(
+          (r) => r.columns.length > 0,
+        );
+        selectScriptResult(
+          script.results,
+          lastWithRows >= 0 ? lastWithRows : 0,
+        );
+      } else {
+        setActiveResultIndex(0);
+        setColumns([]);
+        setRows([]);
+      }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
     } finally {
       setIsBusy(false);
-    }
-  };
-
-  const handleEditorKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-      event.preventDefault();
-      void handleRunQuery();
     }
   };
 
@@ -846,14 +866,11 @@ export function App() {
                 <span>{isBusy ? "Running..." : "Run Query"}</span>
               </button>
             </div>
-            <textarea
+            <SqlEditor
               value={sql}
-              onChange={(e) => setSql(e.target.value)}
-              onKeyDown={handleEditorKeyDown}
-              rows={5}
-              spellCheck={false}
-              placeholder="Write SQL here... (Cmd/Ctrl + Enter to run)"
-              className="w-full resize-y bg-editor px-4 py-3 font-mono text-xs leading-6 text-grid-cell outline-none select-text placeholder:text-muted"
+              onChange={setSql}
+              onRun={() => void handleRunQuery()}
+              tables={tables}
             />
           </section>
 
@@ -861,6 +878,33 @@ export function App() {
           {errorMessage && (
             <div className="border-b border-subtle bg-elevated px-4 py-2 font-mono text-xs text-error select-text">
               {errorMessage}
+            </div>
+          )}
+
+          {/* Multi-Statement Result Tabs */}
+          {scriptResults.length > 1 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto border-b border-subtle bg-surface px-4 py-1.5 text-xs">
+              {scriptResults.map((res, idx) => {
+                const isSelected = idx === activeResultIndex;
+                const summary =
+                  res.columns.length > 0
+                    ? `${res.stats.rowCount} rows`
+                    : `${res.stats.affectedRows ?? 0} affected`;
+                return (
+                  <button
+                    key={res.statementIndex}
+                    type="button"
+                    onClick={() => selectScriptResult(scriptResults, idx)}
+                    className={`rounded px-2.5 py-0.5 font-medium transition ${
+                      isSelected
+                        ? "bg-accent-soft text-accent-text"
+                        : "text-muted hover:bg-elevated hover:text-primary"
+                    }`}
+                  >
+                    Result {res.statementIndex} ({summary})
+                  </button>
+                );
+              })}
             </div>
           )}
 
