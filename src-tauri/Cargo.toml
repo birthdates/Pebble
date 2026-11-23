@@ -1,12 +1,12 @@
 [package]
-name = "tauri-app"
+name = "pebble"
 version = "0.1.0"
 description = "Pebble — Cross-platform PostgreSQL GUI"
 authors = ["you"]
 edition = "2024"
 
 [lib]
-name = "tauri_app_lib"
+name = "pebble_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
