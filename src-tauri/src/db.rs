@@ -141,9 +141,32 @@ pub struct PaginatedTableResult {
     pub page: i64,
     pub page_size: i64,
     pub estimated_total_rows: i64,
+    pub primary_key_columns: Vec<String>,
     pub columns: Vec<ColumnMeta>,
     pub rows: Vec<Vec<Value>>,
     pub stats: QueryStats,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyValueInput {
+    pub column: String,
+    pub value: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CellEditInput {
+    pub keys: Vec<KeyValueInput>,
+    pub column_name: String,
+    pub new_value: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitEditsResult {
+    pub updated_rows: u64,
+    pub execution_time_ms: f64,
 }
 
 fn quote_ident(ident: &str) -> String {
@@ -646,6 +669,24 @@ pub async fn query_table_page(
 
     let estimated_total_rows = est_row.map(|r| r.get::<_, i64>(0)).unwrap_or(0);
 
+    let pk_rows = client
+        .query(
+            "SELECT a.attname
+             FROM pg_catalog.pg_index i
+             JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+             JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY(i.indkey)
+             WHERE i.indisprimary
+               AND n.nspname = $1
+               AND c.relname = $2
+             ORDER BY array_position(i.indkey, a.attnum)",
+            &[&schema, &table],
+        )
+        .await
+        .map_err(|e| format!("Failed to fetch primary keys: {e}"))?;
+
+    let primary_key_columns: Vec<String> = pk_rows.into_iter().map(|r| r.get(0)).collect();
+
     let sql = format!(
         "SELECT * FROM {}.{} LIMIT $1 OFFSET $2",
         quote_ident(&schema),
@@ -691,6 +732,7 @@ pub async fn query_table_page(
         page: safe_page,
         page_size: safe_page_size,
         estimated_total_rows,
+        primary_key_columns,
         columns,
         rows,
         stats: QueryStats {
@@ -699,6 +741,118 @@ pub async fn query_table_page(
             byte_size,
             execution_time_ms,
         },
+    })
+}
+
+#[tauri::command]
+pub async fn commit_table_edits(
+    schema: String,
+    table: String,
+    edits: Vec<CellEditInput>,
+    state: State<'_, PgState>,
+) -> Result<CommitEditsResult, String> {
+    if edits.is_empty() {
+        return Err("No staged edits to commit.".to_string());
+    }
+
+    let client = get_active_client(&state).await?;
+    let started = Instant::now();
+
+    let type_rows = client
+        .query(
+            "SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod)
+             FROM pg_catalog.pg_attribute a
+             JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+             WHERE a.attnum > 0
+               AND NOT a.attisdropped
+               AND n.nspname = $1
+               AND c.relname = $2",
+            &[&schema, &table],
+        )
+        .await
+        .map_err(|e| format!("Failed to resolve column types: {e}"))?;
+
+    let mut col_types: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for row in type_rows {
+        col_types.insert(row.get(0), row.get(1));
+    }
+
+    client
+        .batch_execute("BEGIN")
+        .await
+        .map_err(|e| format!("Failed to begin transaction: {e}"))?;
+
+    let mut updated_rows: u64 = 0;
+    let qualified_table = format!("{}.{}", quote_ident(&schema), quote_ident(&table));
+
+    for edit in edits {
+        if edit.keys.is_empty() {
+            let _ = client.batch_execute("ROLLBACK").await;
+            return Err("Cannot update row without primary key values.".to_string());
+        }
+
+        let target_type = match col_types.get(&edit.column_name) {
+            Some(t) => t.clone(),
+            None => {
+                let _ = client.batch_execute("ROLLBACK").await;
+                return Err(format!("Unknown column: {}", edit.column_name));
+            }
+        };
+
+        let mut params: Vec<String> = Vec::new();
+        let set_clause = match edit.new_value {
+            Some(val) => {
+                params.push(val);
+                format!("{} = CAST($1 AS {target_type})", quote_ident(&edit.column_name))
+            }
+            None => format!("{} = NULL", quote_ident(&edit.column_name)),
+        };
+
+        let mut where_parts: Vec<String> = Vec::with_capacity(edit.keys.len());
+        for key in edit.keys {
+            let pk_type = match col_types.get(&key.column) {
+                Some(t) => t.clone(),
+                None => {
+                    let _ = client.batch_execute("ROLLBACK").await;
+                    return Err(format!("Unknown primary key column: {}", key.column));
+                }
+            };
+            params.push(key.value);
+            let param_idx = params.len();
+            where_parts.push(format!(
+                "{} = CAST(${param_idx} AS {pk_type})",
+                quote_ident(&key.column)
+            ));
+        }
+
+        let sql = format!(
+            "UPDATE {qualified_table} SET {set_clause} WHERE {}",
+            where_parts.join(" AND ")
+        );
+
+        let param_refs: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = params
+            .iter()
+            .map(|p| p as &(dyn tokio_postgres::types::ToSql + Sync))
+            .collect();
+
+        match client.execute(&sql, &param_refs).await {
+            Ok(count) => updated_rows += count,
+            Err(e) => {
+                let _ = client.batch_execute("ROLLBACK").await;
+                return Err(format!("Update failed (rolled back): {e}"));
+            }
+        }
+    }
+
+    client
+        .batch_execute("COMMIT")
+        .await
+        .map_err(|e| format!("Failed to commit transaction: {e}"))?;
+
+    Ok(CommitEditsResult {
+        updated_rows,
+        execution_time_ms: started.elapsed().as_secs_f64() * 1000.0,
     })
 }
 

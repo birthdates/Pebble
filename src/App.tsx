@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bookmark,
   ChevronLeft,
@@ -32,6 +32,10 @@ import { QueryHistoryDrawer } from "@/components/QueryHistoryDrawer";
 import { QueryPlanView } from "@/components/QueryPlanView";
 import { SettingsModal } from "@/components/SettingsModal";
 import { SqlEditor } from "@/components/SqlEditor";
+import {
+  StagedEditsModal,
+  type StagedEdit,
+} from "@/components/StagedEditsModal";
 import { ThemeModal } from "@/components/ThemeModal";
 import {
   buildExportFilename,
@@ -46,6 +50,7 @@ import {
 } from "@/lib/themes";
 import {
   clearQueryHistory,
+  commitTableEdits,
   connectPostgres,
   DEFAULT_ACTIVE_THEME_ID,
   DEFAULT_DATABASE,
@@ -138,6 +143,16 @@ export function App() {
   const [connection, setConnection] = useState<ConnectionStatus | null>(null);
   const [tables, setTables] = useState<TableInfo[]>([]);
   const [activeTable, setActiveTable] = useState<TableInfo | null>(null);
+  const [primaryKeyColumns, setPrimaryKeyColumns] = useState<string[]>([]);
+  const [stagedEdits, setStagedEdits] = useState<StagedEdit[]>([]);
+  const [editingCell, setEditingCell] = useState<{
+    rowIndex: number;
+    columnIndex: number;
+    draftValue: string;
+  } | null>(null);
+  const [showStagedModal, setShowStagedModal] = useState(false);
+  const [isCommittingEdits, setIsCommittingEdits] = useState(false);
+  const clickTimerRef = useRef<number | null>(null);
 
   const [sql, setSql] = useState(INITIAL_SQL);
   const [scriptResults, setScriptResults] = useState<StatementResult[]>([]);
@@ -394,6 +409,9 @@ export function App() {
       setConnection(null);
       setTables([]);
       setActiveTable(null);
+      setPrimaryKeyColumns([]);
+      setStagedEdits([]);
+      setEditingCell(null);
       setScriptResults([]);
       setActiveResultIndex(0);
       setColumns([]);
@@ -419,6 +437,9 @@ export function App() {
         settings.defaultPageSize,
       );
       setActiveTable(table);
+      setPrimaryKeyColumns(result.primaryKeyColumns);
+      setStagedEdits([]);
+      setEditingCell(null);
       setScriptResults([]);
       setActiveResultIndex(0);
       setPage(result.page);
@@ -433,6 +454,91 @@ export function App() {
       setErrorMessage(err instanceof Error ? err.message : String(err));
     } finally {
       setIsBusy(false);
+    }
+  };
+
+  const stageCellEdit = (
+    rowIndex: number,
+    columnIndex: number,
+    newValue: string | null,
+  ) => {
+    const col = columns[columnIndex];
+    const row = rows[rowIndex];
+    if (!col || !row || primaryKeyColumns.length === 0) {
+      return;
+    }
+
+    const keys = primaryKeyColumns
+      .map((pkName) => {
+        const pkIdx = columns.findIndex((c) => c.name === pkName);
+        if (pkIdx < 0) {
+          return null;
+        }
+        const pkVal = row[pkIdx];
+        if (pkVal === null || pkVal === undefined) {
+          return null;
+        }
+        return { column: pkName, value: formatCellValue(pkVal) };
+      })
+      .filter((k): k is { column: string; value: string } => k !== null);
+
+    if (keys.length !== primaryKeyColumns.length) {
+      setErrorMessage("Cannot edit row: missing primary key value.");
+      return;
+    }
+
+    const originalValue = row[columnIndex];
+    const originalFormatted =
+      originalValue === null || originalValue === undefined
+        ? null
+        : formatCellValue(originalValue);
+
+    const editId = `${rowIndex}:${columnIndex}`;
+    if (newValue === originalFormatted) {
+      setStagedEdits((prev) => prev.filter((e) => e.id !== editId));
+      return;
+    }
+
+    const nextEdit: StagedEdit = {
+      id: editId,
+      rowIndex,
+      columnIndex,
+      columnName: col.name,
+      dataType: col.dataType,
+      originalValue,
+      newValue,
+      keys,
+    };
+
+    setStagedEdits((prev) => {
+      const filtered = prev.filter((e) => e.id !== editId);
+      return [...filtered, nextEdit];
+    });
+  };
+
+  const handleCommitStagedEdits = async () => {
+    if (!activeTable || stagedEdits.length === 0) {
+      return;
+    }
+    setIsCommittingEdits(true);
+    setErrorMessage(null);
+    try {
+      await commitTableEdits(
+        activeTable.schema,
+        activeTable.name,
+        stagedEdits.map((e) => ({
+          keys: e.keys,
+          columnName: e.columnName,
+          newValue: e.newValue,
+        })),
+      );
+      setStagedEdits([]);
+      setShowStagedModal(false);
+      await loadTablePage(activeTable, page);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsCommittingEdits(false);
     }
   };
 
@@ -1147,35 +1253,153 @@ export function App() {
                         rowIdx % 2 === 1 ? "bg-grid-row-alt" : ""
                       }`}
                     >
-                      {row.map((cell, cellIdx) => (
-                        <td
-                          key={cellIdx}
-                          onClick={() =>
-                            setInspectedCell({
-                              columnName: columns[cellIdx].name,
-                              dataType: columns[cellIdx].dataType,
-                              rowIndex: rowIdx,
-                              value: cell,
-                            })
-                          }
-                          title="Click to inspect cell"
-                          className="max-w-xs cursor-pointer truncate px-4 py-2 text-grid-cell hover:underline"
-                        >
-                          {cell === null || cell === undefined ? (
-                            <span className="rounded bg-elevated px-1.5 py-0.5 italic text-null-badge">
-                              NULL
-                            </span>
-                          ) : (
-                            formatCellValue(cell)
-                          )}
-                        </td>
-                      ))}
+                      {row.map((cell, cellIdx) => {
+                        const isEditing =
+                          editingCell?.rowIndex === rowIdx &&
+                          editingCell?.columnIndex === cellIdx;
+                        const staged = stagedEdits.find(
+                          (e) =>
+                            e.rowIndex === rowIdx && e.columnIndex === cellIdx,
+                        );
+                        const displayValue = staged ? staged.newValue : cell;
+                        const canEdit =
+                          activeTable !== null && primaryKeyColumns.length > 0;
+
+                        return (
+                          <td
+                            key={cellIdx}
+                            onClick={() => {
+                              if (isEditing) {
+                                return;
+                              }
+                              if (clickTimerRef.current !== null) {
+                                window.clearTimeout(clickTimerRef.current);
+                              }
+                              clickTimerRef.current = window.setTimeout(() => {
+                                clickTimerRef.current = null;
+                                setInspectedCell({
+                                  columnName: columns[cellIdx].name,
+                                  dataType: columns[cellIdx].dataType,
+                                  rowIndex: rowIdx,
+                                  value: displayValue,
+                                });
+                              }, 180);
+                            }}
+                            onDoubleClick={() => {
+                              if (clickTimerRef.current !== null) {
+                                window.clearTimeout(clickTimerRef.current);
+                                clickTimerRef.current = null;
+                              }
+                              if (!canEdit) {
+                                return;
+                              }
+                              setEditingCell({
+                                rowIndex: rowIdx,
+                                columnIndex: cellIdx,
+                                draftValue:
+                                  displayValue === null ||
+                                  displayValue === undefined
+                                    ? ""
+                                    : formatCellValue(displayValue),
+                              });
+                            }}
+                            title={
+                              canEdit
+                                ? "Click to inspect · Double-click to edit"
+                                : "Click to inspect"
+                            }
+                            className={`max-w-xs cursor-pointer truncate px-4 py-2 text-grid-cell ${
+                              staged
+                                ? "bg-accent-soft ring-1 ring-inset ring-accent"
+                                : ""
+                            }`}
+                          >
+                            {isEditing ? (
+                              <div
+                                className="flex items-center gap-1"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={editingCell.draftValue}
+                                  onChange={(e) =>
+                                    setEditingCell({
+                                      ...editingCell,
+                                      draftValue: e.target.value,
+                                    })
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      stageCellEdit(
+                                        rowIdx,
+                                        cellIdx,
+                                        editingCell.draftValue,
+                                      );
+                                      setEditingCell(null);
+                                    } else if (e.key === "Escape") {
+                                      e.preventDefault();
+                                      setEditingCell(null);
+                                    }
+                                  }}
+                                  className="w-full min-w-24 rounded border border-accent bg-app px-1.5 py-0.5 font-mono text-xs text-primary outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    stageCellEdit(rowIdx, cellIdx, null);
+                                    setEditingCell(null);
+                                  }}
+                                  className="rounded border border-subtle bg-surface px-1.5 py-0.5 text-[10px] text-muted hover:text-primary"
+                                >
+                                  NULL
+                                </button>
+                              </div>
+                            ) : displayValue === null ||
+                              displayValue === undefined ? (
+                              <span className="rounded bg-elevated px-1.5 py-0.5 italic text-null-badge">
+                                NULL
+                              </span>
+                            ) : (
+                              formatCellValue(displayValue)
+                            )}
+                          </td>
+                        );
+                      })}
                     </tr>
                   ))}
                 </tbody>
               </table>
             )}
           </section>
+
+          {/* Staged Edits Bar */}
+          {stagedEdits.length > 0 && activeTable && (
+            <div className="flex items-center justify-between border-t border-subtle bg-accent-soft px-4 py-1.5 text-xs">
+              <span className="font-medium text-accent-text tabular-nums">
+                {stagedEdits.length} staged{" "}
+                {stagedEdits.length === 1 ? "edit" : "edits"} on{" "}
+                {activeTable.schema}.{activeTable.name}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setStagedEdits([])}
+                  className="rounded border border-subtle bg-surface px-2.5 py-0.5 text-[11px] font-medium text-muted transition hover:text-error"
+                >
+                  Discard
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowStagedModal(true)}
+                  className="rounded bg-accent px-2.5 py-0.5 text-[11px] font-semibold text-on-accent transition hover:opacity-90"
+                >
+                  Preview SQL &amp; Commit
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Query Performance & Pagination Status Bar */}
           <footer className="flex h-8 items-center justify-between border-t border-subtle bg-app px-4 text-xs text-muted tabular-nums">
@@ -1277,6 +1501,24 @@ export function App() {
         <CellInspectorDrawer
           cell={inspectedCell}
           onClose={() => setInspectedCell(null)}
+        />
+      )}
+
+      {showStagedModal && activeTable && (
+        <StagedEditsModal
+          schema={activeTable.schema}
+          table={activeTable.name}
+          edits={stagedEdits}
+          isCommitting={isCommittingEdits}
+          onRemoveEdit={(id) =>
+            setStagedEdits((prev) => prev.filter((e) => e.id !== id))
+          }
+          onDiscardAll={() => {
+            setStagedEdits([]);
+            setShowStagedModal(false);
+          }}
+          onCommit={handleCommitStagedEdits}
+          onClose={() => setShowStagedModal(false)}
         />
       )}
     </div>

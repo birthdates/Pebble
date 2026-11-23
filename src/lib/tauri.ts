@@ -109,9 +109,26 @@ export interface PaginatedTableResult {
   page: number;
   pageSize: number;
   estimatedTotalRows: number;
+  primaryKeyColumns: string[];
   columns: ColumnMeta[];
   rows: unknown[][];
   stats: QueryStats;
+}
+
+export interface KeyValueInput {
+  column: string;
+  value: string;
+}
+
+export interface CellEditInput {
+  keys: KeyValueInput[];
+  columnName: string;
+  newValue: string | null;
+}
+
+export interface CommitEditsResult {
+  updatedRows: number;
+  executionTimeMs: number;
 }
 
 export interface SavedConnection {
@@ -230,6 +247,18 @@ export async function queryTablePage(
     table,
     page,
     pageSize,
+  });
+}
+
+export async function commitTableEdits(
+  schema: string,
+  table: string,
+  edits: CellEditInput[],
+): Promise<CommitEditsResult> {
+  return invoke<CommitEditsResult>("commit_table_edits", {
+    schema,
+    table,
+    edits,
   });
 }
 

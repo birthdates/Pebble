@@ -2,8 +2,8 @@ mod db;
 mod storage;
 
 use db::{
-    connect_postgres, disconnect_postgres, execute_query, explain_query, list_ssh_keys,
-    list_tables, query_table_page, PgState,
+    commit_table_edits, connect_postgres, disconnect_postgres, execute_query, explain_query,
+    list_ssh_keys, list_tables, query_table_page, PgState,
 };
 use storage::{
     clear_query_history, delete_custom_theme, delete_saved_connection, load_app_data,
@@ -22,6 +22,7 @@ pub fn run() {
             list_tables,
             list_ssh_keys,
             query_table_page,
+            commit_table_edits,
             execute_query,
             explain_query,
             load_app_data,
