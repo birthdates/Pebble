@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import pebbleLogo from "@/assets/logo.svg";
+import { QueryHistoryDrawer } from "@/components/QueryHistoryDrawer";
 import { SqlEditor } from "@/components/SqlEditor";
 import { ThemeModal } from "@/components/ThemeModal";
 import {
@@ -29,6 +30,7 @@ import {
   type ThemeDefinition,
 } from "@/lib/themes";
 import {
+  clearQueryHistory,
   connectPostgres,
   DEFAULT_ACTIVE_THEME_ID,
   DEFAULT_DATABASE,
@@ -48,6 +50,7 @@ import {
   listTables,
   loadAppData,
   queryTablePage,
+  recordQueryHistory,
   recordRecentConnection,
   saveConnection,
   saveCustomTheme,
@@ -56,6 +59,7 @@ import {
   type AppSettings,
   type ColumnMeta,
   type ConnectionStatus,
+  type QueryHistoryEntry,
   type QueryStats,
   type RecentConnection,
   type SavedConnection,
@@ -90,8 +94,10 @@ export function App() {
     RecentConnection[]
   >([]);
   const [customThemes, setCustomThemes] = useState<ThemeDefinition[]>([]);
+  const [queryHistory, setQueryHistory] = useState<QueryHistoryEntry[]>([]);
   const [sshKeys, setSshKeys] = useState<string[]>([]);
   const [showThemeModal, setShowThemeModal] = useState(false);
+  const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
 
   const [showConnectForm, setShowConnectForm] = useState(true);
   const [connectionName, setConnectionName] = useState("");
@@ -142,6 +148,7 @@ export function App() {
         setSavedConnections(data.savedConnections);
         setRecentConnections(data.recentConnections);
         setCustomThemes(data.customThemes ?? []);
+        setQueryHistory(data.queryHistory ?? []);
         setSettings(data.settings);
         setSshKeys(discoveredKeys);
 
@@ -411,7 +418,8 @@ export function App() {
     setRows(target ? target.rows : []);
   };
 
-  const handleRunQuery = async () => {
+  const handleRunQuery = async (sqlOverride?: string) => {
+    const targetSql = sqlOverride ?? sql;
     if (!isTauriRuntime()) {
       setErrorMessage(
         "SQL execution requires the Tauri desktop runtime (run `npm run tauri dev`).",
@@ -419,10 +427,11 @@ export function App() {
       return;
     }
 
+    const activeLabel = connection?.label ?? `${host}:${port}/${database}`;
     setIsBusy(true);
     setErrorMessage(null);
     try {
-      const script = await executeQuery(sql);
+      const script = await executeQuery(targetSql);
       setActiveTable(null);
       setEstimatedTotalRows(null);
       setScriptResults(script.results);
@@ -440,11 +449,52 @@ export function App() {
         setColumns([]);
         setRows([]);
       }
+
+      try {
+        const updated = await recordQueryHistory({
+          sql: targetSql,
+          connectionLabel: activeLabel,
+          rowCount: script.stats.rowCount,
+          affectedRows: script.stats.affectedRows,
+          byteSize: script.stats.byteSize,
+          executionTimeMs: script.stats.executionTimeMs,
+          status: "success",
+        });
+        setQueryHistory(updated.queryHistory);
+      } catch (historyErr) {
+        console.error("Failed to record query history:", historyErr);
+      }
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMessage(msg);
+
+      try {
+        const updated = await recordQueryHistory({
+          sql: targetSql,
+          connectionLabel: activeLabel,
+          rowCount: 0,
+          affectedRows: null,
+          byteSize: 0,
+          executionTimeMs: 0,
+          status: "error",
+          errorMessage: msg,
+        });
+        setQueryHistory(updated.queryHistory);
+      } catch (historyErr) {
+        console.error("Failed to record failed query history:", historyErr);
+      }
     } finally {
       setIsBusy(false);
     }
+  };
+
+  const handleClearHistory = async () => {
+    if (!isTauriRuntime()) {
+      setQueryHistory([]);
+      return;
+    }
+    const updated = await clearQueryHistory();
+    setQueryHistory(updated.queryHistory);
   };
 
   const totalPages =
@@ -517,6 +567,19 @@ export function App() {
               <span>Disconnect</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setShowHistoryDrawer(true)}
+            className="flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-elevated hover:text-primary"
+          >
+            <History className="h-3.5 w-3.5 text-accent-text" />
+            <span>History</span>
+            {queryHistory.length > 0 && (
+              <span className="rounded-full bg-accent-soft px-1.5 text-[10px] font-semibold text-accent-text tabular-nums">
+                {queryHistory.length}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={() => setShowThemeModal(true)}
@@ -1029,6 +1092,21 @@ export function App() {
           onSaveCustomTheme={handleSaveCustomTheme}
           onDeleteCustomTheme={handleDeleteCustomTheme}
           onClose={() => setShowThemeModal(false)}
+        />
+      )}
+
+      {showHistoryDrawer && (
+        <QueryHistoryDrawer
+          entries={queryHistory}
+          slowQueryThresholdMs={settings.slowQueryThresholdMs}
+          onLoadSql={(nextSql) => setSql(nextSql)}
+          onRunSql={(nextSql) => {
+            setSql(nextSql);
+            setShowHistoryDrawer(false);
+            void handleRunQuery(nextSql);
+          }}
+          onClearHistory={handleClearHistory}
+          onClose={() => setShowHistoryDrawer(false)}
         />
       )}
     </div>

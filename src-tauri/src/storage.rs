@@ -10,6 +10,7 @@ use crate::db::{SslMode, SshTunnelConfig};
 
 const APP_DATA_FILENAME: &str = "pebble_data.json";
 const MAX_RECENT_CONNECTIONS: usize = 8;
+const MAX_QUERY_HISTORY: usize = 100;
 const DEFAULT_PAGE_SIZE: i64 = 50;
 const DEFAULT_SLOW_QUERY_THRESHOLD_MS: f64 = 500.0;
 const DEFAULT_ACTIVE_THEME_ID: &str = "pebble-dark";
@@ -139,6 +140,34 @@ impl Default for AppSettings {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryHistoryEntry {
+    pub id: String,
+    pub sql: String,
+    pub connection_label: String,
+    pub row_count: usize,
+    pub affected_rows: Option<u64>,
+    pub byte_size: usize,
+    pub execution_time_ms: f64,
+    pub status: String,
+    pub error_message: Option<String>,
+    pub executed_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryHistoryInput {
+    pub sql: String,
+    pub connection_label: String,
+    pub row_count: usize,
+    pub affected_rows: Option<u64>,
+    pub byte_size: usize,
+    pub execution_time_ms: f64,
+    pub status: String,
+    pub error_message: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AppData {
@@ -148,6 +177,8 @@ pub struct AppData {
     pub recent_connections: Vec<RecentConnection>,
     #[serde(default)]
     pub custom_themes: Vec<CustomTheme>,
+    #[serde(default)]
+    pub query_history: Vec<QueryHistoryEntry>,
     #[serde(default)]
     pub settings: AppSettings,
 }

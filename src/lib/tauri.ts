@@ -103,6 +103,30 @@ export interface RecentConnection {
   lastConnectedAt: string;
 }
 
+export interface QueryHistoryEntry {
+  id: string;
+  sql: string;
+  connectionLabel: string;
+  rowCount: number;
+  affectedRows: number | null;
+  byteSize: number;
+  executionTimeMs: number;
+  status: "success" | "error";
+  errorMessage?: string | null;
+  executedAt: string;
+}
+
+export interface QueryHistoryInput {
+  sql: string;
+  connectionLabel: string;
+  rowCount: number;
+  affectedRows: number | null;
+  byteSize: number;
+  executionTimeMs: number;
+  status: "success" | "error";
+  errorMessage?: string | null;
+}
+
 export interface AppSettings {
   theme: "dark" | "light";
   activeThemeId: string;
@@ -114,6 +138,7 @@ export interface AppData {
   savedConnections: SavedConnection[];
   recentConnections: RecentConnection[];
   customThemes: ThemeDefinition[];
+  queryHistory: QueryHistoryEntry[];
   settings: AppSettings;
 }
 
@@ -211,6 +236,16 @@ export async function saveCustomTheme(
 
 export async function deleteCustomTheme(id: string): Promise<AppData> {
   return invoke<AppData>("delete_custom_theme", { id });
+}
+
+export async function recordQueryHistory(
+  entry: QueryHistoryInput,
+): Promise<AppData> {
+  return invoke<AppData>("record_query_history", { entry });
+}
+
+export async function clearQueryHistory(): Promise<AppData> {
+  return invoke<AppData>("clear_query_history");
 }
 
 export function formatBytes(bytes: number): string {

@@ -6,8 +6,9 @@ use db::{
     query_table_page, PgState,
 };
 use storage::{
-    delete_custom_theme, delete_saved_connection, load_app_data, record_recent_connection,
-    save_connection, save_custom_theme, update_settings,
+    clear_query_history, delete_custom_theme, delete_saved_connection, load_app_data,
+    record_query_history, record_recent_connection, save_connection, save_custom_theme,
+    update_settings,
 };
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -29,6 +30,8 @@ pub fn run() {
             update_settings,
             save_custom_theme,
             delete_custom_theme,
+            record_query_history,
+            clear_query_history,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
