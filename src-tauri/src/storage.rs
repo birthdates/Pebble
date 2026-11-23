@@ -119,6 +119,10 @@ fn default_active_theme_id() -> String {
     DEFAULT_ACTIVE_THEME_ID.to_string()
 }
 
+fn default_auto_row_spacing() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -127,6 +131,8 @@ pub struct AppSettings {
     pub active_theme_id: String,
     pub default_page_size: i64,
     pub slow_query_threshold_ms: f64,
+    #[serde(default = "default_auto_row_spacing")]
+    pub auto_row_spacing: bool,
     #[serde(default)]
     pub sidebar_width: Option<u32>,
     #[serde(default)]
@@ -142,6 +148,7 @@ impl Default for AppSettings {
             active_theme_id: DEFAULT_ACTIVE_THEME_ID.to_string(),
             default_page_size: DEFAULT_PAGE_SIZE,
             slow_query_threshold_ms: DEFAULT_SLOW_QUERY_THRESHOLD_MS,
+            auto_row_spacing: true,
             sidebar_width: None,
             editor_height: None,
             column_widths: std::collections::HashMap::new(),

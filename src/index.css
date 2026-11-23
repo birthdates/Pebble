@@ -127,4 +127,20 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="combobox"]:not(:disabled),
+  [role="option"],
+  [role="switch"],
+  a[href],
+  summary {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  [role="button"][aria-disabled="true"],
+  [role="combobox"]:disabled {
+    cursor: not-allowed;
+  }
 }

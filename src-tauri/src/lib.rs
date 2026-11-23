@@ -35,15 +35,15 @@ pub fn run() {
                     "Pebble",
                     true,
                     &[
-                        &PredefinedMenuItem::about(app, None, None)?,
+                        &PredefinedMenuItem::about(app, Some("About Pebble"), None)?,
                         &PredefinedMenuItem::separator(app)?,
                         &PredefinedMenuItem::services(app, None)?,
                         &PredefinedMenuItem::separator(app)?,
-                        &PredefinedMenuItem::hide(app, None)?,
+                        &PredefinedMenuItem::hide(app, Some("Hide Pebble"))?,
                         &PredefinedMenuItem::hide_others(app, None)?,
                         &PredefinedMenuItem::show_all(app, None)?,
                         &PredefinedMenuItem::separator(app)?,
-                        &PredefinedMenuItem::quit(app, None)?,
+                        &PredefinedMenuItem::quit(app, Some("Quit Pebble"))?,
                     ],
                 )?;
 

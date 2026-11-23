@@ -9,7 +9,7 @@ import {
   Clock,
   Copy,
   Download,
-  FolderOpen,
+  FileCode,
   GitFork,
   HardDrive,
   History,
@@ -123,13 +123,14 @@ import {
 } from "@/lib/tauri";
 
 const INITIAL_SQL = "SELECT version();";
-const DEFAULT_COL_WIDTH = 200;
+const DEFAULT_COL_WIDTH = 150;
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
   activeThemeId: DEFAULT_ACTIVE_THEME_ID,
   defaultPageSize: DEFAULT_PAGE_SIZE,
   slowQueryThresholdMs: SLOW_QUERY_THRESHOLD_MS,
+  autoRowSpacing: true,
 };
 
 function formatCellValue(value: unknown): string {
@@ -216,6 +217,8 @@ export function App() {
   const [resizingAxis, setResizingAxis] = useState<"sidebar" | "editor" | null>(null);
   const [colWidths, setColWidths] = useState<Record<string, number>>({});
   const [resizingColumn, setResizingColumn] = useState<string | null>(null);
+  const resultsContainerRef = useRef<HTMLElement>(null);
+  const [resultsViewportHeight, setResultsViewportHeight] = useState(0);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -354,6 +357,16 @@ export function App() {
       unlistenResize?.();
     };
   }, [isWindowsTauri]);
+
+  useEffect(() => {
+    const el = resultsContainerRef.current;
+    if (!el) return;
+    const updateHeight = () => setResultsViewportHeight(el.clientHeight);
+    updateHeight();
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const startSidebarResize = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -935,6 +948,12 @@ export function App() {
   const isSlowQuery =
     stats !== null && stats.executionTimeMs >= settings.slowQueryThresholdMs;
 
+  const useCompactRows =
+    (settings.autoRowSpacing ?? true) &&
+    rows.length > 0 &&
+    resultsViewportHeight > 0 &&
+    33 + rows.length * 33 > resultsViewportHeight;
+
   return (
     <div className="flex h-screen w-screen flex-col bg-app text-primary select-none">
       {/* Top Toolbar */}
@@ -956,16 +975,30 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => setShowConnectForm((prev) => !prev)}
-            className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition ${
+            onClick={() => {
+              if (connection?.connected) {
+                void handleDisconnect();
+              } else {
+                setShowConnectForm((prev) => !prev);
+              }
+            }}
+            disabled={connection?.connected ? isBusy : false}
+            title={
               connection?.connected
-                ? "bg-accent-soft text-accent-text"
-                : "border border-subtle bg-surface text-muted hover:text-primary"
+                ? "Click to disconnect"
+                : "Toggle connection form"
+            }
+            className={`group flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+              connection?.connected
+                ? "bg-accent-soft text-accent-text hover:bg-error/15 hover:text-error"
+                : "border border-subtle bg-surface text-muted hover:border-accent hover:text-primary"
             }`}
           >
             <span
-              className={`h-2 w-2 rounded-full ${
-                connection?.connected ? "bg-connected" : "bg-muted"
+              className={`h-2 w-2 rounded-full transition-colors ${
+                connection?.connected
+                  ? "bg-connected group-hover:bg-error"
+                  : "bg-muted"
               }`}
             />
             <span>
@@ -975,13 +1008,13 @@ export function App() {
             </span>
             {connection?.sslActive && (
               <Shield
-                className="h-3 w-3 text-accent-text"
+                className="h-3 w-3 text-accent-text transition-colors group-hover:text-error"
                 aria-label="SSL active"
               />
             )}
             {connection?.sshActive && (
               <Lock
-                className="h-3 w-3 text-accent-text"
+                className="h-3 w-3 text-accent-text transition-colors group-hover:text-error"
                 aria-label="SSH tunnel active"
               />
             )}
@@ -1472,7 +1505,7 @@ export function App() {
                   title="Open SQL script file (Cmd/Ctrl+O)"
                   className="flex items-center gap-1 rounded-md border border-subtle bg-app px-2 py-1 text-xs font-medium text-muted transition hover:border-accent hover:text-primary"
                 >
-                  <FolderOpen className="h-3 w-3 text-accent-text" />
+                  <FileCode className="h-3 w-3 text-accent-text" />
                   <span>Open SQL</span>
                 </button>
                 <button
@@ -1611,7 +1644,10 @@ export function App() {
           )}
 
           {/* Data Grid or Query Plan Tree */}
-          <section className="min-h-0 flex-1 overflow-auto bg-editor select-text">
+          <section
+            ref={resultsContainerRef}
+            className="min-h-0 flex-1 overflow-auto bg-editor select-text"
+          >
             {activeViewTab === "plan" ? (
               <QueryPlanView explainResult={explainResult} />
             ) : columns.length === 0 ? (
@@ -1640,10 +1676,10 @@ export function App() {
                 </colgroup>
                 <thead className="sticky top-0 z-10 bg-grid-header text-muted">
                   <tr className="border-b border-subtle">
-                    {columns.map((col) => (
+                    {columns.map((col, colIdx) => (
                       <th
                         key={col.name}
-                        className="relative select-none truncate px-4 py-2 pr-5 font-medium"
+                        className="relative select-none truncate border-r border-subtle px-2.5 py-2 pr-3 font-medium last:border-r-0"
                       >
                         <span className="truncate">
                           {col.name}{" "}
@@ -1651,6 +1687,12 @@ export function App() {
                             {col.dataType}
                           </span>
                         </span>
+                        {colIdx < columns.length - 1 && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute top-0 right-0 bottom-0 w-px bg-muted/25"
+                          />
+                        )}
                         <div
                           role="separator"
                           aria-orientation="vertical"
@@ -1662,7 +1704,7 @@ export function App() {
                             setColWidths(nextWidths);
                             persistLayoutSettings({ columnWidths: nextWidths });
                           }}
-                          className={`absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize transition-colors ${
+                          className={`absolute top-0 right-0 bottom-0 w-1 cursor-col-resize transition-colors ${
                             resizingColumn === col.name
                               ? "bg-accent"
                               : "hover:bg-accent/70"
@@ -1735,7 +1777,9 @@ export function App() {
                                 ? "Click to inspect · Double-click to edit"
                                 : "Click to inspect"
                             }
-                            className={`cursor-pointer truncate px-4 py-2 text-grid-cell ${
+                            className={`cursor-pointer truncate border-r border-subtle px-2.5 text-grid-cell last:border-r-0 ${
+                              useCompactRows ? "py-0.5 leading-tight" : "py-2"
+                            } ${
                               staged
                                 ? "bg-accent-soft ring-1 ring-inset ring-accent"
                                 : ""

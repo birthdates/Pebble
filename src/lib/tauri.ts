@@ -195,6 +195,7 @@ export interface AppSettings {
   activeThemeId: string;
   defaultPageSize: number;
   slowQueryThresholdMs: number;
+  autoRowSpacing?: boolean;
   sidebarWidth?: number | null;
   editorHeight?: number | null;
   columnWidths?: Record<string, number>;
