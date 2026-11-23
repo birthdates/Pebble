@@ -2,52 +2,70 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Light Mode: Clean Daylight Theme */
+/* Light Mode: Clean Daylight Theme (Pebble Light fallback) */
 :root {
-  --bg-app: #f4f6f4;        /* Sandstone */
-  --bg-surface: #ffffff;    /* Pure Pebble */
-  --bg-elevated: #eaefea;   /* Mist */
+  /* Section 1: App UI */
+  --bg-app: #f4f6f4;
+  --bg-surface: #ffffff;
+  --bg-elevated: #eaefea;
   --border-subtle: #dde4de;
 
-  --accent-primary: #7bc496;    /* Soft Mint */
-  --accent-on-primary: #1c211e; /* Charcoal */
-  --accent-soft: #e3f2e8;       /* Dew */
-  --accent-text: #2e6f49;       /* Forest Sage */
+  --accent-primary: #7bc496;
+  --accent-on-primary: #1c211e;
+  --accent-soft: #e3f2e8;
+  --accent-text: #2e6f49;
 
-  --text-primary: #1c211e;  /* Charcoal */
-  --text-muted: #68736d;    /* Gravel */
+  --text-primary: #1c211e;
+  --text-muted: #68736d;
 
-  --status-connected: #2e6f49;
-  --status-warning: #b88a2e;
-  --status-error: #c94f59;
+  /* Section 2: SQL Editor & Data Grid */
+  --bg-editor: #ffffff;
+  --bg-grid-header: #eaefea;
+  --bg-grid-row-alt: #f7f9f7;
+  --bg-grid-row-hover: #e3f2e8;
+  --text-grid-cell: #1c211e;
+  --text-null-badge: #68736d;
 
   --syntax-keyword: #2e6f49;
   --syntax-type: #7c4dff;
   --syntax-string: #b88a2e;
+
+  --status-connected: #2e6f49;
+  --status-warning: #b88a2e;
+  --status-error: #c94f59;
 }
 
-/* Dark Mode: Primary Developer Theme */
+/* Dark Mode: Primary Developer Theme (Pebble Dark fallback) */
 .dark {
-  --bg-app: #161918;        /* River Slate */
-  --bg-surface: #1e2220;    /* Deep Shale */
-  --bg-elevated: #272c29;   /* Wet Stone */
+  /* Section 1: App UI */
+  --bg-app: #161918;
+  --bg-surface: #1e2220;
+  --bg-elevated: #272c29;
   --border-subtle: #2f3632;
 
-  --accent-primary: #98d8aa;    /* Pastel Sage */
-  --accent-on-primary: #161918; /* River Slate */
-  --accent-soft: #26382e;       /* Moss Tint */
-  --accent-text: #98d8aa;       /* Pastel Sage */
+  --accent-primary: #98d8aa;
+  --accent-on-primary: #161918;
+  --accent-soft: #26382e;
+  --accent-text: #98d8aa;
 
-  --text-primary: #e6ebe8;  /* Chalk */
-  --text-muted: #8f9994;    /* Silt */
+  --text-primary: #e6ebe8;
+  --text-muted: #8f9994;
 
-  --status-connected: #98d8aa;
-  --status-warning: #e5c07b;
-  --status-error: #e06c75;
+  /* Section 2: SQL Editor & Data Grid */
+  --bg-editor: #1e2220;
+  --bg-grid-header: #272c29;
+  --bg-grid-row-alt: #222724;
+  --bg-grid-row-hover: #26382e;
+  --text-grid-cell: #e6ebe8;
+  --text-null-badge: #8f9994;
 
   --syntax-keyword: #98d8aa;
   --syntax-type: #c6a0f6;
   --syntax-string: #e5c07b;
+
+  --status-connected: #98d8aa;
+  --status-warning: #e5c07b;
+  --status-error: #e06c75;
 }
 
 @theme inline {
@@ -63,6 +81,13 @@
 
   --color-primary: var(--text-primary);
   --color-muted: var(--text-muted);
+
+  --color-editor: var(--bg-editor);
+  --color-grid-header: var(--bg-grid-header);
+  --color-grid-row-alt: var(--bg-grid-row-alt);
+  --color-grid-row-hover: var(--bg-grid-row-hover);
+  --color-grid-cell: var(--text-grid-cell);
+  --color-null-badge: var(--text-null-badge);
 
   --color-connected: var(--status-connected);
   --color-warning: var(--status-warning);

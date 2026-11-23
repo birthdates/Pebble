@@ -2,11 +2,12 @@ mod db;
 mod storage;
 
 use db::{
-    connect_postgres, disconnect_postgres, execute_query, list_tables, query_table_page, PgState,
+    connect_postgres, disconnect_postgres, execute_query, list_ssh_keys, list_tables,
+    query_table_page, PgState,
 };
 use storage::{
-    delete_saved_connection, load_app_data, record_recent_connection, save_connection,
-    update_settings,
+    delete_custom_theme, delete_saved_connection, load_app_data, record_recent_connection,
+    save_connection, save_custom_theme, update_settings,
 };
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -18,6 +19,7 @@ pub fn run() {
             connect_postgres,
             disconnect_postgres,
             list_tables,
+            list_ssh_keys,
             query_table_page,
             execute_query,
             load_app_data,
@@ -25,6 +27,8 @@ pub fn run() {
             delete_saved_connection,
             record_recent_connection,
             update_settings,
+            save_custom_theme,
+            delete_custom_theme,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

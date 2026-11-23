@@ -12,6 +12,7 @@ const APP_DATA_FILENAME: &str = "pebble_data.json";
 const MAX_RECENT_CONNECTIONS: usize = 8;
 const DEFAULT_PAGE_SIZE: i64 = 50;
 const DEFAULT_SLOW_QUERY_THRESHOLD_MS: f64 = 500.0;
+const DEFAULT_ACTIVE_THEME_ID: &str = "pebble-dark";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,8 +44,56 @@ pub struct RecentConnection {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AppUiColors {
+    pub bg_app: String,
+    pub bg_surface: String,
+    pub bg_elevated: String,
+    pub border_subtle: String,
+    pub accent_primary: String,
+    pub accent_on_primary: String,
+    pub accent_soft: String,
+    pub accent_text: String,
+    pub text_primary: String,
+    pub text_muted: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorGridColors {
+    pub bg_editor: String,
+    pub bg_grid_header: String,
+    pub bg_grid_row_alt: String,
+    pub bg_grid_row_hover: String,
+    pub text_grid_cell: String,
+    pub text_null_badge: String,
+    pub syntax_keyword: String,
+    pub syntax_type: String,
+    pub syntax_string: String,
+    pub status_connected: String,
+    pub status_warning: String,
+    pub status_error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomTheme {
+    pub id: String,
+    pub name: String,
+    pub mode: String,
+    pub app_ui: AppUiColors,
+    pub editor_grid: EditorGridColors,
+}
+
+fn default_active_theme_id() -> String {
+    DEFAULT_ACTIVE_THEME_ID.to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub theme: String,
+    #[serde(default = "default_active_theme_id")]
+    pub active_theme_id: String,
     pub default_page_size: i64,
     pub slow_query_threshold_ms: f64,
 }
@@ -53,6 +102,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: "dark".to_string(),
+            active_theme_id: DEFAULT_ACTIVE_THEME_ID.to_string(),
             default_page_size: DEFAULT_PAGE_SIZE,
             slow_query_threshold_ms: DEFAULT_SLOW_QUERY_THRESHOLD_MS,
         }
@@ -66,6 +116,8 @@ pub struct AppData {
     pub saved_connections: Vec<SavedConnection>,
     #[serde(default)]
     pub recent_connections: Vec<RecentConnection>,
+    #[serde(default)]
+    pub custom_themes: Vec<CustomTheme>,
     #[serde(default)]
     pub settings: AppSettings,
 }
@@ -230,6 +282,30 @@ pub fn record_recent_connection(
 pub fn update_settings(app: AppHandle, settings: AppSettings) -> Result<AppData, String> {
     let mut data = read_app_data_from_disk(&app)?;
     data.settings = settings;
+    write_app_data_to_disk(&app, &data)?;
+    Ok(data)
+}
+
+#[tauri::command]
+pub fn save_custom_theme(app: AppHandle, theme: CustomTheme) -> Result<AppData, String> {
+    let mut data = read_app_data_from_disk(&app)?;
+    if let Some(existing) = data.custom_themes.iter_mut().find(|t| t.id == theme.id) {
+        *existing = theme;
+    } else {
+        data.custom_themes.push(theme);
+    }
+    write_app_data_to_disk(&app, &data)?;
+    Ok(data)
+}
+
+#[tauri::command]
+pub fn delete_custom_theme(app: AppHandle, id: String) -> Result<AppData, String> {
+    let mut data = read_app_data_from_disk(&app)?;
+    data.custom_themes.retain(|t| t.id != id);
+    if data.settings.active_theme_id == id {
+        data.settings.active_theme_id = DEFAULT_ACTIVE_THEME_ID.to_string();
+        data.settings.theme = "dark".to_string();
+    }
     write_app_data_to_disk(&app, &data)?;
     Ok(data)
 }

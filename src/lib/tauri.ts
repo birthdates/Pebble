@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ThemeDefinition } from "@/lib/themes";
 
 export const DEFAULT_HOST = "localhost";
 export const DEFAULT_PORT = 5432;
@@ -7,6 +8,7 @@ export const DEFAULT_USER = "postgres";
 export const DEFAULT_DATABASE = "postgres";
 export const DEFAULT_PAGE_SIZE = 50;
 export const SLOW_QUERY_THRESHOLD_MS = 500;
+export const DEFAULT_ACTIVE_THEME_ID = "pebble-dark";
 
 export type SslMode = "disable" | "prefer" | "require";
 
@@ -97,6 +99,7 @@ export interface RecentConnection {
 
 export interface AppSettings {
   theme: "dark" | "light";
+  activeThemeId: string;
   defaultPageSize: number;
   slowQueryThresholdMs: number;
 }
@@ -104,6 +107,7 @@ export interface AppSettings {
 export interface AppData {
   savedConnections: SavedConnection[];
   recentConnections: RecentConnection[];
+  customThemes: ThemeDefinition[];
   settings: AppSettings;
 }
 
@@ -143,6 +147,10 @@ export async function disconnectPostgres(): Promise<void> {
 
 export async function listTables(): Promise<TableInfo[]> {
   return invoke<TableInfo[]>("list_tables");
+}
+
+export async function listSshKeys(): Promise<string[]> {
+  return invoke<string[]>("list_ssh_keys");
 }
 
 export async function queryTablePage(
@@ -185,6 +193,16 @@ export async function recordRecentConnection(
 
 export async function updateSettings(settings: AppSettings): Promise<AppData> {
   return invoke<AppData>("update_settings", { settings });
+}
+
+export async function saveCustomTheme(
+  theme: ThemeDefinition,
+): Promise<AppData> {
+  return invoke<AppData>("save_custom_theme", { theme });
+}
+
+export async function deleteCustomTheme(id: string): Promise<AppData> {
+  return invoke<AppData>("delete_custom_theme", { id });
 }
 
 export function formatBytes(bytes: number): string {

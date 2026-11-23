@@ -6,8 +6,10 @@ import {
   Clock,
   HardDrive,
   History,
+  KeyRound,
   Lock,
   Moon,
+  Palette,
   Play,
   Plug,
   PlugZap,
@@ -19,25 +21,35 @@ import {
   X,
 } from "lucide-react";
 import pebbleLogo from "@/assets/logo.svg";
+import { ThemeModal } from "@/components/ThemeModal";
+import {
+  applyThemeToDocument,
+  BUILTIN_THEMES,
+  type ThemeDefinition,
+} from "@/lib/themes";
 import {
   connectPostgres,
+  DEFAULT_ACTIVE_THEME_ID,
   DEFAULT_DATABASE,
   DEFAULT_HOST,
   DEFAULT_PAGE_SIZE,
   DEFAULT_PORT,
   DEFAULT_SSH_PORT,
   DEFAULT_USER,
+  deleteCustomTheme,
   deleteSavedConnection,
   disconnectPostgres,
   executeQuery,
   formatBytes,
   formatDuration,
   isTauriRuntime,
+  listSshKeys,
   listTables,
   loadAppData,
   queryTablePage,
   recordRecentConnection,
   saveConnection,
+  saveCustomTheme,
   SLOW_QUERY_THRESHOLD_MS,
   updateSettings,
   type AppSettings,
@@ -55,6 +67,7 @@ const INITIAL_SQL = "SELECT version();";
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
+  activeThemeId: DEFAULT_ACTIVE_THEME_ID,
   defaultPageSize: DEFAULT_PAGE_SIZE,
   slowQueryThresholdMs: SLOW_QUERY_THRESHOLD_MS,
 };
@@ -74,6 +87,9 @@ export function App() {
   const [recentConnections, setRecentConnections] = useState<
     RecentConnection[]
   >([]);
+  const [customThemes, setCustomThemes] = useState<ThemeDefinition[]>([]);
+  const [sshKeys, setSshKeys] = useState<string[]>([]);
+  const [showThemeModal, setShowThemeModal] = useState(false);
 
   const [showConnectForm, setShowConnectForm] = useState(true);
   const [connectionName, setConnectionName] = useState("");
@@ -106,22 +122,32 @@ export function App() {
   const [isBusy, setIsBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const isDark = settings.theme === "dark";
+  const allThemes = [...BUILTIN_THEMES, ...customThemes];
+  const activeTheme =
+    allThemes.find((t) => t.id === settings.activeThemeId) ?? BUILTIN_THEMES[0];
+  const isDark = activeTheme.mode === "dark";
 
   useEffect(() => {
     if (!isTauriRuntime()) {
+      applyThemeToDocument(BUILTIN_THEMES[0]);
       return;
     }
 
-    void loadAppData()
-      .then((data) => {
+    void Promise.all([loadAppData(), listSshKeys()])
+      .then(([data, discoveredKeys]) => {
         setSavedConnections(data.savedConnections);
         setRecentConnections(data.recentConnections);
+        setCustomThemes(data.customThemes ?? []);
         setSettings(data.settings);
-        document.documentElement.classList.toggle(
-          "dark",
-          data.settings.theme === "dark",
-        );
+        setSshKeys(discoveredKeys);
+
+        const combined = [...BUILTIN_THEMES, ...(data.customThemes ?? [])];
+        const matched =
+          combined.find((t) => t.id === data.settings.activeThemeId) ??
+          (data.settings.theme === "light"
+            ? BUILTIN_THEMES[1]
+            : BUILTIN_THEMES[0]);
+        applyThemeToDocument(matched);
       })
       .catch((err) => {
         console.error("Failed to load Pebble app data:", err);
@@ -173,11 +199,14 @@ export function App() {
     }
   };
 
-  const toggleTheme = async () => {
-    const nextTheme: AppSettings["theme"] = isDark ? "light" : "dark";
-    const nextSettings: AppSettings = { ...settings, theme: nextTheme };
+  const applyAndPersistTheme = async (theme: ThemeDefinition) => {
+    applyThemeToDocument(theme);
+    const nextSettings: AppSettings = {
+      ...settings,
+      theme: theme.mode,
+      activeThemeId: theme.id,
+    };
     setSettings(nextSettings);
-    document.documentElement.classList.toggle("dark", nextTheme === "dark");
 
     if (isTauriRuntime()) {
       try {
@@ -185,6 +214,44 @@ export function App() {
       } catch (err) {
         console.error("Failed to persist theme setting:", err);
       }
+    }
+  };
+
+  const toggleQuickMode = async () => {
+    const target = isDark ? BUILTIN_THEMES[1] : BUILTIN_THEMES[0];
+    await applyAndPersistTheme(target);
+  };
+
+  const handleSaveCustomTheme = async (theme: ThemeDefinition) => {
+    if (!isTauriRuntime()) {
+      setCustomThemes((prev) => {
+        const exists = prev.some((t) => t.id === theme.id);
+        return exists
+          ? prev.map((t) => (t.id === theme.id ? theme : t))
+          : [...prev, theme];
+      });
+      await applyAndPersistTheme(theme);
+      return;
+    }
+
+    const updated = await saveCustomTheme(theme);
+    setCustomThemes(updated.customThemes);
+    await applyAndPersistTheme(theme);
+  };
+
+  const handleDeleteCustomTheme = async (id: string) => {
+    if (!isTauriRuntime()) {
+      setCustomThemes((prev) => prev.filter((t) => t.id !== id));
+      if (settings.activeThemeId === id) {
+        await applyAndPersistTheme(BUILTIN_THEMES[0]);
+      }
+      return;
+    }
+
+    const updated = await deleteCustomTheme(id);
+    setCustomThemes(updated.customThemes);
+    if (settings.activeThemeId === id) {
+      await applyAndPersistTheme(BUILTIN_THEMES[0]);
     }
   };
 
@@ -432,8 +499,16 @@ export function App() {
           )}
           <button
             type="button"
-            onClick={() => void toggleTheme()}
-            aria-label="Toggle theme"
+            onClick={() => setShowThemeModal(true)}
+            className="flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-elevated hover:text-primary"
+          >
+            <Palette className="h-3.5 w-3.5 text-accent-text" />
+            <span>{activeTheme.name}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void toggleQuickMode()}
+            aria-label="Toggle dark or light mode"
             className="flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-elevated hover:text-primary"
           >
             {isDark ? (
@@ -470,9 +545,12 @@ export function App() {
                       <button
                         type="button"
                         onClick={() => applyConnectionPreset(item)}
-                        className="hover:underline"
+                        className="flex items-center gap-1 hover:underline"
                       >
-                        {item.name}
+                        {item.sshTunnel?.privateKeyPath && (
+                          <KeyRound className="h-2.5 w-2.5" />
+                        )}
+                        <span>{item.name}</span>
                       </button>
                       <button
                         type="button"
@@ -498,9 +576,12 @@ export function App() {
                       key={item.id}
                       type="button"
                       onClick={() => applyConnectionPreset(item)}
-                      className="rounded-full border border-subtle bg-app px-2 py-0.5 text-[11px] text-muted transition hover:border-accent hover:text-primary"
+                      className="inline-flex items-center gap-1 rounded-full border border-subtle bg-app px-2 py-0.5 text-[11px] text-muted transition hover:border-accent hover:text-primary"
                     >
-                      {item.label}
+                      {item.sshTunnel?.privateKeyPath && (
+                        <KeyRound className="h-2.5 w-2.5" />
+                      )}
+                      <span>{item.label}</span>
                     </button>
                   ))}
                 </div>
@@ -641,17 +722,43 @@ export function App() {
                 />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-muted">
-                  Private Key Path (optional)
+                <span className="flex items-center gap-1 text-[11px] text-muted">
+                  <KeyRound className="h-3 w-3" />
+                  <span>SSH Key Path</span>
                 </span>
                 <input
                   type="text"
+                  list="pebble-ssh-keys"
                   value={sshKeyPath}
                   onChange={(e) => setSshKeyPath(e.target.value)}
-                  placeholder="~/.ssh/id_ed25519"
-                  className="w-52 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+                  placeholder="~/.ssh/id_ed25519 (or ssh-agent)"
+                  className="w-56 rounded border border-subtle bg-app px-2 py-1 font-mono text-[11px] text-primary outline-none focus:border-accent"
                 />
+                <datalist id="pebble-ssh-keys">
+                  {sshKeys.map((key) => (
+                    <option key={key} value={key} />
+                  ))}
+                </datalist>
               </label>
+              {sshKeys.length > 0 && (
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-muted">
+                    Detected ~/.ssh Keys
+                  </span>
+                  <select
+                    value={sshKeys.includes(sshKeyPath) ? sshKeyPath : ""}
+                    onChange={(e) => setSshKeyPath(e.target.value)}
+                    className="rounded border border-subtle bg-app px-2 py-1 font-mono text-[11px] text-primary outline-none focus:border-accent"
+                  >
+                    <option value="">Use ssh-agent / default</option>
+                    {sshKeys.map((key) => (
+                      <option key={key} value={key}>
+                        {key}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
           )}
         </div>
@@ -722,8 +829,8 @@ export function App() {
         {/* Editor + Results */}
         <main className="flex min-w-0 flex-1 flex-col">
           {/* SQL Editor */}
-          <section className="flex flex-col border-b border-subtle bg-surface">
-            <div className="flex items-center justify-between border-b border-subtle px-4 py-2">
+          <section className="flex flex-col border-b border-subtle bg-editor">
+            <div className="flex items-center justify-between border-b border-subtle bg-surface px-4 py-2">
               <span className="text-xs font-medium text-accent-text">
                 {activeTable
                   ? `${activeTable.schema}.${activeTable.name}`
@@ -746,7 +853,7 @@ export function App() {
               rows={5}
               spellCheck={false}
               placeholder="Write SQL here... (Cmd/Ctrl + Enter to run)"
-              className="w-full resize-y bg-surface px-4 py-3 font-mono text-xs leading-6 text-primary outline-none select-text placeholder:text-muted"
+              className="w-full resize-y bg-editor px-4 py-3 font-mono text-xs leading-6 text-grid-cell outline-none select-text placeholder:text-muted"
             />
           </section>
 
@@ -758,7 +865,7 @@ export function App() {
           )}
 
           {/* Data Grid */}
-          <section className="min-h-0 flex-1 overflow-auto bg-surface select-text">
+          <section className="min-h-0 flex-1 overflow-auto bg-editor select-text">
             {columns.length === 0 ? (
               <div className="flex h-full items-center justify-center text-xs text-muted">
                 {stats?.affectedRows !== null && stats?.affectedRows !== undefined
@@ -767,7 +874,7 @@ export function App() {
               </div>
             ) : (
               <table className="w-full border-collapse text-left text-xs">
-                <thead className="sticky top-0 bg-elevated text-muted">
+                <thead className="sticky top-0 bg-grid-header text-muted">
                   <tr className="border-b border-subtle">
                     {columns.map((col) => (
                       <th key={col.name} className="px-4 py-2 font-medium">
@@ -783,17 +890,17 @@ export function App() {
                   {rows.map((row, rowIdx) => (
                     <tr
                       key={rowIdx}
-                      className={`transition hover:bg-accent-soft/50 ${
-                        rowIdx % 2 === 1 ? "bg-elevated/40" : ""
+                      className={`transition hover:bg-grid-row-hover ${
+                        rowIdx % 2 === 1 ? "bg-grid-row-alt" : ""
                       }`}
                     >
                       {row.map((cell, cellIdx) => (
                         <td
                           key={cellIdx}
-                          className="max-w-xs truncate px-4 py-2 text-primary"
+                          className="max-w-xs truncate px-4 py-2 text-grid-cell"
                         >
                           {cell === null || cell === undefined ? (
-                            <span className="rounded bg-elevated px-1.5 py-0.5 italic text-muted">
+                            <span className="rounded bg-elevated px-1.5 py-0.5 italic text-null-badge">
                               NULL
                             </span>
                           ) : (
@@ -869,6 +976,17 @@ export function App() {
           </footer>
         </main>
       </div>
+
+      {showThemeModal && (
+        <ThemeModal
+          activeThemeId={settings.activeThemeId}
+          customThemes={customThemes}
+          onSelectTheme={(theme) => void applyAndPersistTheme(theme)}
+          onSaveCustomTheme={handleSaveCustomTheme}
+          onDeleteCustomTheme={handleDeleteCustomTheme}
+          onClose={() => setShowThemeModal(false)}
+        />
+      )}
     </div>
   );
 }

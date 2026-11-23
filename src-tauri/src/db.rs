@@ -253,6 +253,44 @@ async fn stop_ssh_tunnel(state: &State<'_, PgState>) {
     }
 }
 
+fn expand_tilde(raw_path: &str) -> String {
+    if let Some(stripped) = raw_path.strip_prefix("~/") {
+        if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+            return format!("{home}/{stripped}");
+        }
+    }
+    raw_path.to_string()
+}
+
+#[tauri::command]
+pub fn list_ssh_keys() -> Vec<String> {
+    let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) else {
+        return Vec::new();
+    };
+    let ssh_dir = std::path::PathBuf::from(home).join(".ssh");
+    let Ok(entries) = std::fs::read_dir(ssh_dir) else {
+        return Vec::new();
+    };
+
+    let ignored = ["known_hosts", "known_hosts.old", "config", "authorized_keys"];
+    let mut keys: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_file() {
+                return None;
+            }
+            let name = path.file_name()?.to_str()?;
+            if name.starts_with('.') || name.ends_with(".pub") || ignored.contains(&name) {
+                return None;
+            }
+            Some(format!("~/.ssh/{name}"))
+        })
+        .collect();
+    keys.sort();
+    keys
+}
+
 async fn start_ssh_tunnel(
     ssh: &SshTunnelConfig,
     remote_pg_host: &str,
@@ -289,7 +327,7 @@ async fn start_ssh_tunnel(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        cmd.arg("-i").arg(key_path);
+        cmd.arg("-i").arg(expand_tilde(key_path));
     }
 
     let destination = match ssh
