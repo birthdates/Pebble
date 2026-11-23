@@ -24,6 +24,10 @@ import {
   X,
 } from "lucide-react";
 import pebbleLogo from "@/assets/logo.svg";
+import {
+  CellInspectorDrawer,
+  type InspectedCell,
+} from "@/components/CellInspectorDrawer";
 import { QueryHistoryDrawer } from "@/components/QueryHistoryDrawer";
 import { QueryPlanView } from "@/components/QueryPlanView";
 import { SettingsModal } from "@/components/SettingsModal";
@@ -112,6 +116,9 @@ export function App() {
   const [showThemeModal, setShowThemeModal] = useState(false);
   const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [inspectedCell, setInspectedCell] = useState<InspectedCell | null>(
+    null,
+  );
 
   const [showConnectForm, setShowConnectForm] = useState(true);
   const [connectionName, setConnectionName] = useState("");
@@ -1143,7 +1150,16 @@ export function App() {
                       {row.map((cell, cellIdx) => (
                         <td
                           key={cellIdx}
-                          className="max-w-xs truncate px-4 py-2 text-grid-cell"
+                          onClick={() =>
+                            setInspectedCell({
+                              columnName: columns[cellIdx].name,
+                              dataType: columns[cellIdx].dataType,
+                              rowIndex: rowIdx,
+                              value: cell,
+                            })
+                          }
+                          title="Click to inspect cell"
+                          className="max-w-xs cursor-pointer truncate px-4 py-2 text-grid-cell hover:underline"
                         >
                           {cell === null || cell === undefined ? (
                             <span className="rounded bg-elevated px-1.5 py-0.5 italic text-null-badge">
@@ -1254,6 +1270,13 @@ export function App() {
           settings={settings}
           onSave={handleSaveSettings}
           onClose={() => setShowSettingsModal(false)}
+        />
+      )}
+
+      {inspectedCell && (
+        <CellInspectorDrawer
+          cell={inspectedCell}
+          onClose={() => setInspectedCell(null)}
         />
       )}
     </div>

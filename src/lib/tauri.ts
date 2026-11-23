@@ -42,6 +42,7 @@ export interface TableInfo {
   schema: string;
   name: string;
   estimatedRows: number;
+  columns: string[];
 }
 
 export interface ColumnMeta {

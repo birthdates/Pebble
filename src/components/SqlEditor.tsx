@@ -83,9 +83,11 @@ const pebbleHighlightStyle = HighlightStyle.define([
 function buildSchemaMap(tables: TableInfo[]): Record<string, string[]> {
   const schemaMap: Record<string, string[]> = {};
   for (const t of tables) {
-    const qualified =
-      t.schema === "public" ? t.name : `${t.schema}.${t.name}`;
-    schemaMap[qualified] = [];
+    const qualified = `${t.schema}.${t.name}`;
+    schemaMap[qualified] = t.columns;
+    if (t.schema === "public") {
+      schemaMap[t.name] = t.columns;
+    }
   }
   return schemaMap;
 }

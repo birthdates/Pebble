@@ -89,6 +89,7 @@ pub struct TableInfo {
     pub schema: String,
     pub name: String,
     pub estimated_rows: i64,
+    pub columns: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -549,7 +550,7 @@ pub async fn disconnect_postgres(state: State<'_, PgState>) -> Result<(), String
 pub async fn list_tables(state: State<'_, PgState>) -> Result<Vec<TableInfo>, String> {
     let client = get_active_client(&state).await?;
 
-    let rows = client
+    let table_rows = client
         .query(
             "SELECT
                 n.nspname AS schema_name,
@@ -565,12 +566,52 @@ pub async fn list_tables(state: State<'_, PgState>) -> Result<Vec<TableInfo>, St
         .await
         .map_err(|e| format!("Failed to list tables: {e}"))?;
 
-    let tables = rows
+    let col_rows = client
+        .query(
+            "SELECT
+                n.nspname AS schema_name,
+                c.relname AS table_name,
+                a.attname AS column_name
+             FROM pg_catalog.pg_attribute a
+             JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+             WHERE a.attnum > 0
+               AND NOT a.attisdropped
+               AND c.relkind IN ('r', 'p', 'v', 'm')
+               AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+             ORDER BY n.nspname, c.relname, a.attnum",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("Failed to list table columns: {e}"))?;
+
+    let mut columns_by_table: std::collections::HashMap<(String, String), Vec<String>> =
+        std::collections::HashMap::new();
+    for row in col_rows {
+        let schema: String = row.get(0);
+        let table: String = row.get(1);
+        let column: String = row.get(2);
+        columns_by_table
+            .entry((schema, table))
+            .or_default()
+            .push(column);
+    }
+
+    let tables = table_rows
         .into_iter()
-        .map(|row| TableInfo {
-            schema: row.get(0),
-            name: row.get(1),
-            estimated_rows: row.get(2),
+        .map(|row| {
+            let schema: String = row.get(0);
+            let name: String = row.get(1);
+            let estimated_rows: i64 = row.get(2);
+            let columns = columns_by_table
+                .remove(&(schema.clone(), name.clone()))
+                .unwrap_or_default();
+            TableInfo {
+                schema,
+                name,
+                estimated_rows,
+                columns,
+            }
         })
         .collect();
 
