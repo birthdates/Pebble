@@ -71,6 +71,62 @@ export interface PaginatedTableResult {
   stats: QueryStats;
 }
 
+export interface SavedConnection {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  user: string;
+  database: string;
+  sslMode: SslMode;
+  sshTunnel?: SshTunnelConfig | null;
+  createdAt: string;
+}
+
+export interface RecentConnection {
+  id: string;
+  label: string;
+  host: string;
+  port: number;
+  user: string;
+  database: string;
+  sslMode: SslMode;
+  sshTunnel?: SshTunnelConfig | null;
+  lastConnectedAt: string;
+}
+
+export interface AppSettings {
+  theme: "dark" | "light";
+  defaultPageSize: number;
+  slowQueryThresholdMs: number;
+}
+
+export interface AppData {
+  savedConnections: SavedConnection[];
+  recentConnections: RecentConnection[];
+  settings: AppSettings;
+}
+
+export interface SaveConnectionInput {
+  id?: string;
+  name: string;
+  host: string;
+  port: number;
+  user: string;
+  database: string;
+  sslMode: SslMode;
+  sshTunnel?: SshTunnelConfig;
+}
+
+export interface RecentConnectionInput {
+  host: string;
+  port: number;
+  user: string;
+  database: string;
+  sslMode: SslMode;
+  sshTunnel?: SshTunnelConfig;
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -105,6 +161,30 @@ export async function queryTablePage(
 
 export async function executeQuery(sql: string): Promise<QueryResult> {
   return invoke<QueryResult>("execute_query", { sql });
+}
+
+export async function loadAppData(): Promise<AppData> {
+  return invoke<AppData>("load_app_data");
+}
+
+export async function saveConnection(
+  connection: SaveConnectionInput,
+): Promise<AppData> {
+  return invoke<AppData>("save_connection", { connection });
+}
+
+export async function deleteSavedConnection(id: string): Promise<AppData> {
+  return invoke<AppData>("delete_saved_connection", { id });
+}
+
+export async function recordRecentConnection(
+  connection: RecentConnectionInput,
+): Promise<AppData> {
+  return invoke<AppData>("record_recent_connection", { connection });
+}
+
+export async function updateSettings(settings: AppSettings): Promise<AppData> {
+  return invoke<AppData>("update_settings", { settings });
 }
 
 export function formatBytes(bytes: number): string {

@@ -1,9 +1,11 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import {
+  Bookmark,
   ChevronLeft,
   ChevronRight,
   Clock,
   HardDrive,
+  History,
   Lock,
   Moon,
   Play,
@@ -14,6 +16,7 @@ import {
   Shield,
   Sun,
   Table2,
+  X,
 } from "lucide-react";
 import pebbleLogo from "@/assets/logo.svg";
 import {
@@ -24,22 +27,37 @@ import {
   DEFAULT_PORT,
   DEFAULT_SSH_PORT,
   DEFAULT_USER,
+  deleteSavedConnection,
   disconnectPostgres,
   executeQuery,
   formatBytes,
   formatDuration,
   isTauriRuntime,
   listTables,
+  loadAppData,
   queryTablePage,
+  recordRecentConnection,
+  saveConnection,
   SLOW_QUERY_THRESHOLD_MS,
+  updateSettings,
+  type AppSettings,
   type ColumnMeta,
   type ConnectionStatus,
   type QueryStats,
+  type RecentConnection,
+  type SavedConnection,
   type SslMode,
+  type SshTunnelConfig,
   type TableInfo,
 } from "@/lib/tauri";
 
 const INITIAL_SQL = "SELECT version();";
+
+const DEFAULT_SETTINGS: AppSettings = {
+  theme: "dark",
+  defaultPageSize: DEFAULT_PAGE_SIZE,
+  slowQueryThresholdMs: SLOW_QUERY_THRESHOLD_MS,
+};
 
 function formatCellValue(value: unknown): string {
   if (typeof value === "object") {
@@ -49,9 +67,16 @@ function formatCellValue(value: unknown): string {
 }
 
 export function App() {
-  const [isDark, setIsDark] = useState(true);
-  const [showConnectForm, setShowConnectForm] = useState(true);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [savedConnections, setSavedConnections] = useState<SavedConnection[]>(
+    [],
+  );
+  const [recentConnections, setRecentConnections] = useState<
+    RecentConnection[]
+  >([]);
 
+  const [showConnectForm, setShowConnectForm] = useState(true);
+  const [connectionName, setConnectionName] = useState("");
   const [host, setHost] = useState(DEFAULT_HOST);
   const [port, setPort] = useState(String(DEFAULT_PORT));
   const [user, setUser] = useState(DEFAULT_USER);
@@ -81,15 +106,133 @@ export function App() {
   const [isBusy, setIsBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const toggleTheme = () => {
-    const nextDark = !isDark;
-    setIsDark(nextDark);
-    document.documentElement.classList.toggle("dark", nextDark);
+  const isDark = settings.theme === "dark";
+
+  useEffect(() => {
+    if (!isTauriRuntime()) {
+      return;
+    }
+
+    void loadAppData()
+      .then((data) => {
+        setSavedConnections(data.savedConnections);
+        setRecentConnections(data.recentConnections);
+        setSettings(data.settings);
+        document.documentElement.classList.toggle(
+          "dark",
+          data.settings.theme === "dark",
+        );
+      })
+      .catch((err) => {
+        console.error("Failed to load Pebble app data:", err);
+      });
+  }, []);
+
+  const buildSshConfig = (): SshTunnelConfig | undefined => {
+    if (!sshEnabled) {
+      return undefined;
+    }
+    const parsedSshPort = Number.parseInt(sshPort, 10);
+    return {
+      enabled: true,
+      host: sshHost || undefined,
+      port: Number.isNaN(parsedSshPort) ? DEFAULT_SSH_PORT : parsedSshPort,
+      user: sshUser || undefined,
+      privateKeyPath: sshKeyPath || undefined,
+    };
+  };
+
+  const applyConnectionPreset = (preset: {
+    name?: string;
+    host: string;
+    port: number;
+    user: string;
+    database: string;
+    sslMode: SslMode;
+    sshTunnel?: SshTunnelConfig | null;
+  }) => {
+    setConnectionName(preset.name ?? "");
+    setHost(preset.host);
+    setPort(String(preset.port));
+    setUser(preset.user);
+    setDatabase(preset.database);
+    setSslMode(preset.sslMode);
+
+    if (preset.sshTunnel?.enabled) {
+      setSshEnabled(true);
+      setSshHost(preset.sshTunnel.host ?? "");
+      setSshPort(String(preset.sshTunnel.port ?? DEFAULT_SSH_PORT));
+      setSshUser(preset.sshTunnel.user ?? "");
+      setSshKeyPath(preset.sshTunnel.privateKeyPath ?? "");
+    } else {
+      setSshEnabled(false);
+      setSshHost("");
+      setSshPort(String(DEFAULT_SSH_PORT));
+      setSshUser("");
+      setSshKeyPath("");
+    }
+  };
+
+  const toggleTheme = async () => {
+    const nextTheme: AppSettings["theme"] = isDark ? "light" : "dark";
+    const nextSettings: AppSettings = { ...settings, theme: nextTheme };
+    setSettings(nextSettings);
+    document.documentElement.classList.toggle("dark", nextTheme === "dark");
+
+    if (isTauriRuntime()) {
+      try {
+        await updateSettings(nextSettings);
+      } catch (err) {
+        console.error("Failed to persist theme setting:", err);
+      }
+    }
   };
 
   const refreshTables = async () => {
     const loadedTables = await listTables();
     setTables(loadedTables);
+  };
+
+  const handleSaveConnection = async () => {
+    if (!isTauriRuntime()) {
+      setErrorMessage(
+        "Saving connections requires the Tauri desktop runtime (run `npm run tauri dev`).",
+      );
+      return;
+    }
+
+    const parsedPort = Number.parseInt(port, 10);
+    const resolvedPort = Number.isNaN(parsedPort) ? DEFAULT_PORT : parsedPort;
+    const resolvedHost = host.trim() || DEFAULT_HOST;
+    const resolvedUser = user.trim() || DEFAULT_USER;
+    const resolvedDatabase = database.trim() || DEFAULT_DATABASE;
+
+    try {
+      const updated = await saveConnection({
+        name:
+          connectionName.trim() ||
+          `${resolvedHost}:${resolvedPort}/${resolvedDatabase}`,
+        host: resolvedHost,
+        port: resolvedPort,
+        user: resolvedUser,
+        database: resolvedDatabase,
+        sslMode,
+        sshTunnel: buildSshConfig(),
+      });
+      setSavedConnections(updated.savedConnections);
+      setConnectionName("");
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDeleteSaved = async (id: string) => {
+    try {
+      const updated = await deleteSavedConnection(id);
+      setSavedConnections(updated.savedConnections);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleConnect = async () => {
@@ -104,28 +247,34 @@ export function App() {
     setErrorMessage(null);
     try {
       const parsedPort = Number.parseInt(port, 10);
-      const parsedSshPort = Number.parseInt(sshPort, 10);
+      const resolvedPort = Number.isNaN(parsedPort) ? DEFAULT_PORT : parsedPort;
+      const resolvedHost = host.trim() || DEFAULT_HOST;
+      const resolvedUser = user.trim() || DEFAULT_USER;
+      const resolvedDatabase = database.trim() || DEFAULT_DATABASE;
+      const sshTunnel = buildSshConfig();
+
       const status = await connectPostgres({
-        host,
-        port: Number.isNaN(parsedPort) ? DEFAULT_PORT : parsedPort,
-        user,
+        host: resolvedHost,
+        port: resolvedPort,
+        user: resolvedUser,
         password: password || undefined,
-        database,
+        database: resolvedDatabase,
         sslMode,
-        sshTunnel: sshEnabled
-          ? {
-              enabled: true,
-              host: sshHost || undefined,
-              port: Number.isNaN(parsedSshPort)
-                ? DEFAULT_SSH_PORT
-                : parsedSshPort,
-              user: sshUser || undefined,
-              privateKeyPath: sshKeyPath || undefined,
-            }
-          : undefined,
+        sshTunnel,
       });
       setConnection(status);
       setShowConnectForm(false);
+
+      const updatedData = await recordRecentConnection({
+        host: resolvedHost,
+        port: resolvedPort,
+        user: resolvedUser,
+        database: resolvedDatabase,
+        sslMode,
+        sshTunnel,
+      });
+      setRecentConnections(updatedData.recentConnections);
+
       await refreshTables();
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
@@ -162,7 +311,7 @@ export function App() {
         table.schema,
         table.name,
         targetPage,
-        DEFAULT_PAGE_SIZE,
+        settings.defaultPageSize,
       );
       setActiveTable(table);
       setPage(result.page);
@@ -171,7 +320,7 @@ export function App() {
       setRows(result.rows);
       setStats(result.stats);
       setSql(
-        `SELECT *\nFROM "${table.schema}"."${table.name}"\nLIMIT ${DEFAULT_PAGE_SIZE} OFFSET ${(result.page - 1) * DEFAULT_PAGE_SIZE};`,
+        `SELECT *\nFROM "${table.schema}"."${table.name}"\nLIMIT ${settings.defaultPageSize} OFFSET ${(result.page - 1) * settings.defaultPageSize};`,
       );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
@@ -213,11 +362,11 @@ export function App() {
 
   const totalPages =
     estimatedTotalRows !== null
-      ? Math.max(1, Math.ceil(estimatedTotalRows / DEFAULT_PAGE_SIZE))
+      ? Math.max(1, Math.ceil(estimatedTotalRows / settings.defaultPageSize))
       : null;
 
   const isSlowQuery =
-    stats !== null && stats.executionTimeMs >= SLOW_QUERY_THRESHOLD_MS;
+    stats !== null && stats.executionTimeMs >= settings.slowQueryThresholdMs;
 
   return (
     <div className="flex h-screen w-screen flex-col bg-app text-primary select-none">
@@ -253,10 +402,16 @@ export function App() {
                 : `${host}:${port} (disconnected)`}
             </span>
             {connection?.sslActive && (
-              <Shield className="h-3 w-3 text-accent-text" aria-label="SSL active" />
+              <Shield
+                className="h-3 w-3 text-accent-text"
+                aria-label="SSL active"
+              />
             )}
             {connection?.sshActive && (
-              <Lock className="h-3 w-3 text-accent-text" aria-label="SSH tunnel active" />
+              <Lock
+                className="h-3 w-3 text-accent-text"
+                aria-label="SSH tunnel active"
+              />
             )}
           </button>
         </div>
@@ -275,7 +430,7 @@ export function App() {
           )}
           <button
             type="button"
-            onClick={toggleTheme}
+            onClick={() => void toggleTheme()}
             aria-label="Toggle theme"
             className="flex items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-elevated hover:text-primary"
           >
@@ -297,14 +452,78 @@ export function App() {
       {/* Collapsible Connection Bar */}
       {showConnectForm && (
         <div className="flex flex-col gap-2 border-b border-subtle bg-surface px-4 py-2.5 text-xs">
+          {(savedConnections.length > 0 || recentConnections.length > 0) && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-subtle pb-2">
+              {savedConnections.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="flex items-center gap-1 text-[11px] text-muted">
+                    <Bookmark className="h-3 w-3" />
+                    Saved:
+                  </span>
+                  {savedConnections.map((item) => (
+                    <span
+                      key={item.id}
+                      className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-text"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => applyConnectionPreset(item)}
+                        className="hover:underline"
+                      >
+                        {item.name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteSaved(item.id)}
+                        aria-label={`Delete ${item.name}`}
+                        className="rounded-full p-0.5 opacity-70 hover:opacity-100"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {recentConnections.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="flex items-center gap-1 text-[11px] text-muted">
+                    <History className="h-3 w-3" />
+                    Recent:
+                  </span>
+                  {recentConnections.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => applyConnectionPreset(item)}
+                      className="rounded-full border border-subtle bg-app px-2 py-0.5 text-[11px] text-muted transition hover:border-accent hover:text-primary"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-end gap-2">
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-muted">Profile Name</span>
+              <input
+                type="text"
+                value={connectionName}
+                onChange={(e) => setConnectionName(e.target.value)}
+                placeholder="Local Postgres"
+                className="w-32 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+              />
+            </label>
             <label className="flex flex-col gap-1">
               <span className="text-[11px] text-muted">Host</span>
               <input
                 type="text"
                 value={host}
                 onChange={(e) => setHost(e.target.value)}
-                className="w-36 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+                className="w-32 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -313,7 +532,7 @@ export function App() {
                 type="text"
                 value={port}
                 onChange={(e) => setPort(e.target.value)}
-                className="w-20 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+                className="w-18 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -322,7 +541,7 @@ export function App() {
                 type="text"
                 value={user}
                 onChange={(e) => setUser(e.target.value)}
-                className="w-28 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+                className="w-24 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -332,7 +551,7 @@ export function App() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="(optional)"
-                className="w-32 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+                className="w-28 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -341,7 +560,7 @@ export function App() {
                 type="text"
                 value={database}
                 onChange={(e) => setDatabase(e.target.value)}
-                className="w-28 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
+                className="w-26 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -366,7 +585,16 @@ export function App() {
               }`}
             >
               <Lock className="h-3.5 w-3.5" />
-              <span>SSH Tunnel</span>
+              <span>SSH</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSaveConnection()}
+              disabled={isBusy}
+              className="flex items-center gap-1.5 rounded border border-subtle bg-app px-2.5 py-1.5 font-medium text-muted transition hover:border-accent hover:text-primary disabled:opacity-50"
+            >
+              <Bookmark className="h-3.5 w-3.5" />
+              <span>Save</span>
             </button>
             <button
               type="button"
@@ -621,12 +849,12 @@ export function App() {
                 <span>
                   Page {page}
                   {totalPages !== null ? ` of ${totalPages}` : ""} ·{" "}
-                  {DEFAULT_PAGE_SIZE} rows/page
+                  {settings.defaultPageSize} rows/page
                 </span>
                 <button
                   type="button"
                   onClick={() => void loadTablePage(activeTable, page + 1)}
-                  disabled={isBusy || rows.length < DEFAULT_PAGE_SIZE}
+                  disabled={isBusy || rows.length < settings.defaultPageSize}
                   aria-label="Next page"
                   className="rounded p-0.5 transition hover:bg-elevated hover:text-primary disabled:opacity-40"
                 >

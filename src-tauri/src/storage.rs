@@ -1,0 +1,235 @@
+use std::fs;
+use std::path::PathBuf;
+
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+use uuid::Uuid;
+
+use crate::db::{SslMode, SshTunnelConfig};
+
+const APP_DATA_FILENAME: &str = "pebble_data.json";
+const MAX_RECENT_CONNECTIONS: usize = 8;
+const DEFAULT_PAGE_SIZE: i64 = 50;
+const DEFAULT_SLOW_QUERY_THRESHOLD_MS: f64 = 500.0;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedConnection {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub database: String,
+    pub ssl_mode: SslMode,
+    pub ssh_tunnel: Option<SshTunnelConfig>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentConnection {
+    pub id: String,
+    pub label: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub database: String,
+    pub ssl_mode: SslMode,
+    pub ssh_tunnel: Option<SshTunnelConfig>,
+    pub last_connected_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    pub theme: String,
+    pub default_page_size: i64,
+    pub slow_query_threshold_ms: f64,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme: "dark".to_string(),
+            default_page_size: DEFAULT_PAGE_SIZE,
+            slow_query_threshold_ms: DEFAULT_SLOW_QUERY_THRESHOLD_MS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AppData {
+    #[serde(default)]
+    pub saved_connections: Vec<SavedConnection>,
+    #[serde(default)]
+    pub recent_connections: Vec<RecentConnection>,
+    #[serde(default)]
+    pub settings: AppSettings,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveConnectionInput {
+    pub id: Option<String>,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub database: String,
+    pub ssl_mode: SslMode,
+    pub ssh_tunnel: Option<SshTunnelConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentConnectionInput {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub database: String,
+    pub ssl_mode: SslMode,
+    pub ssh_tunnel: Option<SshTunnelConfig>,
+}
+
+fn app_data_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data directory: {e}"))?;
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create app data directory: {e}"))?;
+    Ok(dir.join(APP_DATA_FILENAME))
+}
+
+fn read_app_data_from_disk(app: &AppHandle) -> Result<AppData, String> {
+    let path = app_data_file_path(app)?;
+    if !path.exists() {
+        return Ok(AppData::default());
+    }
+    let raw = fs::read_to_string(&path)
+        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    if raw.trim().is_empty() {
+        return Ok(AppData::default());
+    }
+    serde_json::from_str(&raw)
+        .map_err(|e| format!("Failed to parse {}: {e}", path.display()))
+}
+
+fn write_app_data_to_disk(app: &AppHandle, data: &AppData) -> Result<(), String> {
+    let path = app_data_file_path(app)?;
+    let serialized = serde_json::to_string_pretty(data)
+        .map_err(|e| format!("Failed to serialize app data: {e}"))?;
+    fs::write(&path, serialized)
+        .map_err(|e| format!("Failed to write {}: {e}", path.display()))
+}
+
+#[tauri::command]
+pub fn load_app_data(app: AppHandle) -> Result<AppData, String> {
+    read_app_data_from_disk(&app)
+}
+
+#[tauri::command]
+pub fn save_connection(
+    app: AppHandle,
+    connection: SaveConnectionInput,
+) -> Result<AppData, String> {
+    let mut data = read_app_data_from_disk(&app)?;
+    let now = Utc::now().to_rfc3339();
+    let trimmed_name = connection.name.trim();
+    let display_name = if trimmed_name.is_empty() {
+        format!("{}:{}/{}", connection.host, connection.port, connection.database)
+    } else {
+        trimmed_name.to_string()
+    };
+
+    if let Some(existing_id) = connection.id {
+        if let Some(item) = data
+            .saved_connections
+            .iter_mut()
+            .find(|c| c.id == existing_id)
+        {
+            item.name = display_name;
+            item.host = connection.host;
+            item.port = connection.port;
+            item.user = connection.user;
+            item.database = connection.database;
+            item.ssl_mode = connection.ssl_mode;
+            item.ssh_tunnel = connection.ssh_tunnel;
+            write_app_data_to_disk(&app, &data)?;
+            return Ok(data);
+        }
+    }
+
+    data.saved_connections.push(SavedConnection {
+        id: Uuid::new_v4().to_string(),
+        name: display_name,
+        host: connection.host,
+        port: connection.port,
+        user: connection.user,
+        database: connection.database,
+        ssl_mode: connection.ssl_mode,
+        ssh_tunnel: connection.ssh_tunnel,
+        created_at: now,
+    });
+
+    write_app_data_to_disk(&app, &data)?;
+    Ok(data)
+}
+
+#[tauri::command]
+pub fn delete_saved_connection(app: AppHandle, id: String) -> Result<AppData, String> {
+    let mut data = read_app_data_from_disk(&app)?;
+    data.saved_connections.retain(|c| c.id != id);
+    write_app_data_to_disk(&app, &data)?;
+    Ok(data)
+}
+
+#[tauri::command]
+pub fn record_recent_connection(
+    app: AppHandle,
+    connection: RecentConnectionInput,
+) -> Result<AppData, String> {
+    let mut data = read_app_data_from_disk(&app)?;
+    let now = Utc::now().to_rfc3339();
+    let label = format!("{}:{}/{}", connection.host, connection.port, connection.database);
+
+    data.recent_connections.retain(|c| {
+        !(c.host == connection.host
+            && c.port == connection.port
+            && c.user == connection.user
+            && c.database == connection.database)
+    });
+
+    data.recent_connections.insert(
+        0,
+        RecentConnection {
+            id: Uuid::new_v4().to_string(),
+            label,
+            host: connection.host,
+            port: connection.port,
+            user: connection.user,
+            database: connection.database,
+            ssl_mode: connection.ssl_mode,
+            ssh_tunnel: connection.ssh_tunnel,
+            last_connected_at: now,
+        },
+    );
+
+    if data.recent_connections.len() > MAX_RECENT_CONNECTIONS {
+        data.recent_connections.truncate(MAX_RECENT_CONNECTIONS);
+    }
+
+    write_app_data_to_disk(&app, &data)?;
+    Ok(data)
+}
+
+#[tauri::command]
+pub fn update_settings(app: AppHandle, settings: AppSettings) -> Result<AppData, String> {
+    let mut data = read_app_data_from_disk(&app)?;
+    data.settings = settings;
+    write_app_data_to_disk(&app, &data)?;
+    Ok(data)
+}

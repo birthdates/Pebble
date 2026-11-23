@@ -42,7 +42,7 @@ impl Default for PgState {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, Default)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SslMode {
     Disable,
@@ -51,7 +51,7 @@ pub enum SslMode {
     Require,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SshTunnelConfig {
     pub enabled: bool,
