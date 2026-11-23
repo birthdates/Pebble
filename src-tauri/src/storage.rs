@@ -370,3 +370,43 @@ pub fn delete_custom_theme(app: AppHandle, id: String) -> Result<AppData, String
     write_app_data_to_disk(&app, &data)?;
     Ok(data)
 }
+
+#[tauri::command]
+pub fn record_query_history(
+    app: AppHandle,
+    entry: QueryHistoryInput,
+) -> Result<AppData, String> {
+    let mut data = read_app_data_from_disk(&app)?;
+    let now = Utc::now().to_rfc3339();
+
+    data.query_history.insert(
+        0,
+        QueryHistoryEntry {
+            id: Uuid::new_v4().to_string(),
+            sql: entry.sql,
+            connection_label: entry.connection_label,
+            row_count: entry.row_count,
+            affected_rows: entry.affected_rows,
+            byte_size: entry.byte_size,
+            execution_time_ms: entry.execution_time_ms,
+            status: entry.status,
+            error_message: entry.error_message,
+            executed_at: now,
+        },
+    );
+
+    if data.query_history.len() > MAX_QUERY_HISTORY {
+        data.query_history.truncate(MAX_QUERY_HISTORY);
+    }
+
+    write_app_data_to_disk(&app, &data)?;
+    Ok(data)
+}
+
+#[tauri::command]
+pub fn clear_query_history(app: AppHandle) -> Result<AppData, String> {
+    let mut data = read_app_data_from_disk(&app)?;
+    data.query_history.clear();
+    write_app_data_to_disk(&app, &data)?;
+    Ok(data)
+}
