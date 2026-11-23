@@ -425,3 +425,81 @@ pub fn clear_query_history(app: AppHandle) -> Result<AppData, String> {
     write_app_data_to_disk(&app, &data)?;
     Ok(data)
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlFilePayload {
+    pub path: String,
+    pub name: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedSqlFile {
+    pub path: String,
+    pub name: String,
+}
+
+#[tauri::command]
+pub async fn open_sql_file() -> Result<Option<SqlFilePayload>, String> {
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .add_filter("SQL Scripts", &["sql", "txt"])
+        .pick_file()
+        .await
+    else {
+        return Ok(None);
+    };
+
+    let path = file.path().to_path_buf();
+    let bytes = fs::read(&path)
+        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    let content = String::from_utf8(bytes)
+        .map_err(|e| format!("File {} is not valid UTF-8: {e}", path.display()))?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("query.sql")
+        .to_string();
+
+    Ok(Some(SqlFilePayload {
+        path: path.to_string_lossy().to_string(),
+        name,
+        content,
+    }))
+}
+
+#[tauri::command]
+pub async fn save_sql_file(
+    path: Option<String>,
+    content: String,
+) -> Result<Option<SavedSqlFile>, String> {
+    let target_path = match path.filter(|p| !p.trim().is_empty()) {
+        Some(existing) => PathBuf::from(existing),
+        None => {
+            let Some(file) = rfd::AsyncFileDialog::new()
+                .add_filter("SQL Scripts", &["sql", "txt"])
+                .set_file_name("query_1.sql")
+                .save_file()
+                .await
+            else {
+                return Ok(None);
+            };
+            file.path().to_path_buf()
+        }
+    };
+
+    fs::write(&target_path, content.as_bytes())
+        .map_err(|e| format!("Failed to save {}: {e}", target_path.display()))?;
+
+    let name = target_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("query.sql")
+        .to_string();
+
+    Ok(Some(SavedSqlFile {
+        path: target_path.to_string_lossy().to_string(),
+        name,
+    }))
+}

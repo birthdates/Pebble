@@ -339,6 +339,28 @@ export async function clearQueryHistory(): Promise<AppData> {
   return invoke<AppData>("clear_query_history");
 }
 
+export interface SqlFilePayload {
+  path: string;
+  name: string;
+  content: string;
+}
+
+export interface SavedSqlFile {
+  path: string;
+  name: string;
+}
+
+export async function openSqlFile(): Promise<SqlFilePayload | null> {
+  return invoke<SqlFilePayload | null>("open_sql_file");
+}
+
+export async function saveSqlFile(
+  path: string | null,
+  content: string,
+): Promise<SavedSqlFile | null> {
+  return invoke<SavedSqlFile | null>("save_sql_file", { path, content });
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) {
     return `${bytes} B`;

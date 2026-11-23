@@ -27,6 +27,7 @@ native-tls = "0.2"
 postgres-native-tls = "0.5"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+rfd = "0.17"
 
 [profile.release]
 codegen-units = 1

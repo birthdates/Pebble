@@ -7,8 +7,8 @@ use db::{
 };
 use storage::{
     clear_query_history, delete_custom_theme, delete_saved_connection, load_app_data,
-    record_query_history, record_recent_connection, save_connection, save_custom_theme,
-    update_settings,
+    open_sql_file, record_query_history, record_recent_connection, save_connection,
+    save_custom_theme, save_sql_file, update_settings,
 };
 #[cfg(target_os = "macos")]
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -47,6 +47,13 @@ pub fn run() {
                     ],
                 )?;
 
+                let new_script_item = MenuItem::with_id(
+                    app,
+                    "new-script-file",
+                    "New Script",
+                    true,
+                    Some("CmdOrCtrl+N"),
+                )?;
                 let open_script_item = MenuItem::with_id(
                     app,
                     "open-script-file",
@@ -54,12 +61,21 @@ pub fn run() {
                     true,
                     Some("CmdOrCtrl+O"),
                 )?;
+                let save_script_item = MenuItem::with_id(
+                    app,
+                    "save-script-file",
+                    "Save Script File",
+                    true,
+                    Some("CmdOrCtrl+S"),
+                )?;
                 let file_menu = Submenu::with_items(
                     app,
                     "File",
                     true,
                     &[
+                        &new_script_item,
                         &open_script_item,
+                        &save_script_item,
                         &PredefinedMenuItem::separator(app)?,
                         &PredefinedMenuItem::close_window(app, None)?,
                     ],
@@ -97,8 +113,12 @@ pub fn run() {
                 app.set_menu(menu)?;
 
                 app.on_menu_event(|app_handle, event| {
-                    if event.id() == "open-script-file" {
+                    if event.id() == "new-script-file" {
+                        let _ = app_handle.emit("menu-new-script", ());
+                    } else if event.id() == "open-script-file" {
                         let _ = app_handle.emit("menu-open-script", ());
+                    } else if event.id() == "save-script-file" {
+                        let _ = app_handle.emit("menu-save-script", ());
                     }
                 });
             }
@@ -128,6 +148,8 @@ pub fn run() {
             delete_custom_theme,
             record_query_history,
             clear_query_history,
+            open_sql_file,
+            save_sql_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

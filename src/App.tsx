@@ -16,6 +16,7 @@ import {
   Eye,
   EyeOff,
   FileCode,
+  FilePlus,
   GitFork,
   HardDrive,
   History,
@@ -31,6 +32,7 @@ import {
   RefreshCw,
   Regex,
   Rows3,
+  Save,
   Search,
   Settings,
   Shield,
@@ -109,11 +111,13 @@ import {
   listSshKeys,
   listTables,
   loadAppData,
+  openSqlFile,
   queryTablePage,
   recordQueryHistory,
   recordRecentConnection,
   saveConnection,
   saveCustomTheme,
+  saveSqlFile,
   SLOW_QUERY_THRESHOLD_MS,
   updateSettings,
   type AppSettings,
@@ -201,7 +205,9 @@ export function App() {
   const clickTimerRef = useRef<number | null>(null);
 
   const [sql, setSql] = useState(INITIAL_SQL);
+  const [scriptFilePath, setScriptFilePath] = useState<string | null>(null);
   const [scriptFilename, setScriptFilename] = useState<string | null>(null);
+  const [justSaved, setJustSaved] = useState(false);
   const openScriptInputRef = useRef<HTMLInputElement>(null);
   const isWindowsTauri =
     isTauriRuntime() && navigator.userAgent.includes("Windows");
@@ -324,9 +330,62 @@ export function App() {
     }
   };
 
-  const triggerOpenScriptFile = useCallback(() => {
+  const handleNewScript = useCallback(() => {
+    setSql("");
+    setScriptFilePath(null);
+    setScriptFilename(null);
+    setActiveTable(null);
+    setPrimaryKeyColumns([]);
+    setStagedEdits([]);
+    setEditingCell(null);
+    setErrorMessage(null);
+  }, []);
+
+  const triggerOpenScriptFile = useCallback(async () => {
+    if (isTauriRuntime()) {
+      try {
+        const opened = await openSqlFile();
+        if (!opened) return;
+        setSql(opened.content);
+        setScriptFilePath(opened.path);
+        setScriptFilename(opened.name);
+        setActiveTable(null);
+        setPrimaryKeyColumns([]);
+        setStagedEdits([]);
+        setEditingCell(null);
+        setErrorMessage(null);
+      } catch (err) {
+        setErrorMessage(
+          `Failed to open script file: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      return;
+    }
     openScriptInputRef.current?.click();
   }, []);
+
+  const handleSaveScript = useCallback(async () => {
+    if (!isTauriRuntime()) {
+      downloadTextFile(scriptFilename ?? "query_1.sql", sql, "text/sql");
+      return;
+    }
+    try {
+      const saved = await saveSqlFile(scriptFilePath, sql);
+      if (!saved) return;
+      setScriptFilePath(saved.path);
+      setScriptFilename(saved.name);
+      setErrorMessage(null);
+      setJustSaved(true);
+      window.setTimeout(() => setJustSaved(false), 1500);
+    } catch (err) {
+      setErrorMessage(
+        `Failed to save script file: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }, [scriptFilePath, scriptFilename, sql]);
+
+  const handleSaveScriptRef = useRef(handleSaveScript);
+  handleSaveScriptRef.current = handleSaveScript;
 
   const handleScriptFileChange = async (
     event: React.ChangeEvent<HTMLInputElement>,
@@ -338,6 +397,7 @@ export function App() {
       const buffer = await file.arrayBuffer();
       const content = new TextDecoder("utf-8").decode(buffer);
       setSql(content);
+      setScriptFilePath(null);
       setActiveTable(null);
       setPrimaryKeyColumns([]);
       setStagedEdits([]);
@@ -351,30 +411,42 @@ export function App() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "o") {
-        event.preventDefault();
-        triggerOpenScriptFile();
-        return;
-      }
-
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
-        const target = event.target as HTMLElement | null;
-        if (target?.closest(".cm-editor")) {
+      if (event.metaKey || event.ctrlKey) {
+        const key = event.key.toLowerCase();
+        if (key === "n") {
+          event.preventDefault();
+          handleNewScript();
           return;
         }
-        if (columns.length > 0 && activeViewTab === "results") {
+        if (key === "o") {
           event.preventDefault();
-          setShowTableFind(true);
-          window.requestAnimationFrame(() => {
-            tableFindInputRef.current?.focus();
-            tableFindInputRef.current?.select();
-          });
+          void triggerOpenScriptFile();
+          return;
+        }
+        if (key === "s") {
+          event.preventDefault();
+          void handleSaveScriptRef.current();
+          return;
+        }
+        if (key === "f") {
+          const target = event.target as HTMLElement | null;
+          if (target?.closest(".cm-editor")) {
+            return;
+          }
+          if (columns.length > 0 && activeViewTab === "results") {
+            event.preventDefault();
+            setShowTableFind(true);
+            window.requestAnimationFrame(() => {
+              tableFindInputRef.current?.focus();
+              tableFindInputRef.current?.select();
+            });
+          }
         }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [triggerOpenScriptFile, columns.length, activeViewTab]);
+  }, [handleNewScript, triggerOpenScriptFile, columns.length, activeViewTab]);
 
   useEffect(() => {
     if (activeFindMatch && activeFindCellRef.current) {
@@ -391,16 +463,32 @@ export function App() {
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    let unlistenMenu: (() => void) | undefined;
-    void listen("menu-open-script", () => {
-      triggerOpenScriptFile();
+    let unlistenNew: (() => void) | undefined;
+    let unlistenOpen: (() => void) | undefined;
+    let unlistenSave: (() => void) | undefined;
+
+    void listen("menu-new-script", () => {
+      handleNewScript();
     }).then((unlisten) => {
-      unlistenMenu = unlisten;
+      unlistenNew = unlisten;
     });
+    void listen("menu-open-script", () => {
+      void triggerOpenScriptFile();
+    }).then((unlisten) => {
+      unlistenOpen = unlisten;
+    });
+    void listen("menu-save-script", () => {
+      void handleSaveScriptRef.current();
+    }).then((unlisten) => {
+      unlistenSave = unlisten;
+    });
+
     return () => {
-      unlistenMenu?.();
+      unlistenNew?.();
+      unlistenOpen?.();
+      unlistenSave?.();
     };
-  }, [triggerOpenScriptFile]);
+  }, [handleNewScript, triggerOpenScriptFile]);
 
   useEffect(() => {
     if (!isWindowsTauri) return;
@@ -1744,12 +1832,38 @@ export function App() {
                 />
                 <button
                   type="button"
-                  onClick={triggerOpenScriptFile}
+                  onClick={handleNewScript}
+                  title="New empty SQL script (Cmd/Ctrl+N)"
+                  className="flex items-center gap-1 rounded-md border border-subtle bg-app px-2 py-1 text-xs font-medium text-muted transition hover:border-accent hover:text-primary"
+                >
+                  <FilePlus className="h-3 w-3 text-accent-text" />
+                  <span>New</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void triggerOpenScriptFile()}
                   title="Open SQL script file (Cmd/Ctrl+O)"
                   className="flex items-center gap-1 rounded-md border border-subtle bg-app px-2 py-1 text-xs font-medium text-muted transition hover:border-accent hover:text-primary"
                 >
                   <FileCode className="h-3 w-3 text-accent-text" />
                   <span>Open SQL</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveScript()}
+                  title={
+                    scriptFilePath
+                      ? `Save to ${scriptFilePath} (Cmd/Ctrl+S)`
+                      : "Save SQL script file (Cmd/Ctrl+S)"
+                  }
+                  className={`flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition ${
+                    justSaved
+                      ? "border-accent bg-accent-soft text-accent-text"
+                      : "border-subtle bg-app text-muted hover:border-accent hover:text-primary"
+                  }`}
+                >
+                  <Save className="h-3 w-3 text-accent-text" />
+                  <span>{justSaved ? "Saved" : "Save SQL"}</span>
                 </button>
                 {columns.length > 0 && activeViewTab === "results" && (
                   <div ref={columnsMenuRef} className="relative">
