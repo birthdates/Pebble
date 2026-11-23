@@ -173,6 +173,7 @@ export function App() {
     null,
   );
   const [isBusy, setIsBusy] = useState(false);
+  const [isRefreshingTables, setIsRefreshingTables] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const allThemes = [...BUILTIN_THEMES, ...customThemes];
@@ -310,8 +311,19 @@ export function App() {
   };
 
   const refreshTables = async () => {
-    const loadedTables = await listTables();
-    setTables(loadedTables);
+    setIsRefreshingTables(true);
+    setErrorMessage(null);
+    try {
+      const [loadedTables] = await Promise.all([
+        listTables(),
+        new Promise((resolve) => window.setTimeout(resolve, 350)),
+      ]);
+      setTables(loadedTables);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsRefreshingTables(false);
+    }
   };
 
   const handleSaveConnection = async () => {
@@ -1061,11 +1073,15 @@ export function App() {
               <button
                 type="button"
                 onClick={() => void refreshTables()}
-                disabled={isBusy}
+                disabled={isBusy || isRefreshingTables}
                 title="Refresh tables"
-                className="rounded p-0.5 text-muted transition hover:bg-elevated hover:text-primary"
+                className="rounded p-0.5 text-muted transition hover:bg-elevated hover:text-primary disabled:opacity-60"
               >
-                <RefreshCw className="h-3 w-3" />
+                <RefreshCw
+                  className={`h-3 w-3 transition-transform ${
+                    isRefreshingTables ? "animate-spin text-accent-text" : ""
+                  }`}
+                />
               </button>
             )}
           </div>
@@ -1074,7 +1090,7 @@ export function App() {
             {tables.length === 0 ? (
               <div className="px-2 py-3 text-xs text-muted">
                 {connection?.connected
-                  ? "No user tables found."
+                  ? `No user tables found in "${connection.label.split("/").pop() ?? database}".`
                   : "Connect to browse tables."}
               </div>
             ) : (
