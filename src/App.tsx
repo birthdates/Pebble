@@ -373,13 +373,15 @@ export function App() {
       {/* Top Toolbar */}
       <header className="flex h-11 items-center justify-between border-b border-subtle bg-app px-4">
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 font-semibold tracking-tight">
+          <div className="flex items-center gap-2">
             <img
               src={pebbleLogo}
               alt="Pebble logo"
               className="h-5 w-5 rounded-sm object-contain"
             />
-            <span>Pebble</span>
+            <span className="font-display text-base font-semibold lowercase tracking-tight">
+              pebble
+            </span>
           </div>
 
           <button
@@ -807,7 +809,7 @@ export function App() {
           </section>
 
           {/* Query Performance & Pagination Status Bar */}
-          <footer className="flex h-8 items-center justify-between border-t border-subtle bg-app px-4 text-xs text-muted">
+          <footer className="flex h-8 items-center justify-between border-t border-subtle bg-app px-4 text-xs text-muted tabular-nums">
             <div className="flex items-center gap-4">
               <span className="flex items-center gap-1.5 text-primary">
                 <Rows3 className="h-3.5 w-3.5 text-accent-text" />
