@@ -125,6 +125,15 @@ pub struct ScriptExecutionResult {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ExplainResult {
+    pub plan_json: Value,
+    pub execution_time_ms: f64,
+    pub planning_time_ms: Option<f64>,
+    pub actual_execution_time_ms: Option<f64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PaginatedTableResult {
     pub schema: String,
     pub table: String,
@@ -757,5 +766,50 @@ pub async fn execute_query(
             byte_size: total_byte_size,
             execution_time_ms,
         },
+    })
+}
+
+#[tauri::command]
+pub async fn explain_query(
+    sql: String,
+    state: State<'_, PgState>,
+) -> Result<ExplainResult, String> {
+    let clean_sql = sql.trim().trim_end_matches(';').trim();
+    if clean_sql.is_empty() {
+        return Err("Query cannot be empty.".to_string());
+    }
+
+    let explain_sql = if clean_sql.to_ascii_uppercase().starts_with("EXPLAIN") {
+        clean_sql.to_string()
+    } else {
+        format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {clean_sql}")
+    };
+
+    let client = get_active_client(&state).await?;
+    let started = Instant::now();
+
+    let row = client
+        .query_one(&explain_sql, &[])
+        .await
+        .map_err(|e| format!("EXPLAIN error: {e}"))?;
+
+    let execution_time_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let plan_json: Value = row
+        .try_get(0)
+        .map_err(|e| format!("Failed to read EXPLAIN JSON: {e}"))?;
+
+    let top = plan_json.as_array().and_then(|arr| arr.first());
+    let planning_time_ms = top
+        .and_then(|obj| obj.get("Planning Time"))
+        .and_then(Value::as_f64);
+    let actual_execution_time_ms = top
+        .and_then(|obj| obj.get("Execution Time"))
+        .and_then(Value::as_f64);
+
+    Ok(ExplainResult {
+        plan_json,
+        execution_time_ms,
+        planning_time_ms,
+        actual_execution_time_ms,
     })
 }

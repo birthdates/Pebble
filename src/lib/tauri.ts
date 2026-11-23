@@ -68,6 +68,40 @@ export interface ScriptExecutionResult {
   stats: QueryStats;
 }
 
+export interface PlanNode {
+  "Node Type": string;
+  "Relation Name"?: string;
+  Alias?: string;
+  "Index Name"?: string;
+  "Startup Cost"?: number;
+  "Total Cost"?: number;
+  "Plan Rows"?: number;
+  "Actual Startup Time"?: number;
+  "Actual Total Time"?: number;
+  "Actual Rows"?: number;
+  "Actual Loops"?: number;
+  "Shared Hit Blocks"?: number;
+  "Shared Read Blocks"?: number;
+  Filter?: string;
+  "Index Cond"?: string;
+  "Hash Cond"?: string;
+  "Sort Key"?: string[];
+  Plans?: PlanNode[];
+}
+
+export interface ExplainPlanRoot {
+  Plan: PlanNode;
+  "Planning Time"?: number;
+  "Execution Time"?: number;
+}
+
+export interface ExplainResult {
+  planJson: unknown;
+  executionTimeMs: number;
+  planningTimeMs: number | null;
+  actualExecutionTimeMs: number | null;
+}
+
 export interface PaginatedTableResult {
   schema: string;
   table: string;
@@ -202,6 +236,10 @@ export async function executeQuery(
   sql: string,
 ): Promise<ScriptExecutionResult> {
   return invoke<ScriptExecutionResult>("execute_query", { sql });
+}
+
+export async function explainQuery(sql: string): Promise<ExplainResult> {
+  return invoke<ExplainResult>("explain_query", { sql });
 }
 
 export async function loadAppData(): Promise<AppData> {

@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  GitFork,
   HardDrive,
   History,
   KeyRound,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import pebbleLogo from "@/assets/logo.svg";
 import { QueryHistoryDrawer } from "@/components/QueryHistoryDrawer";
+import { QueryPlanView } from "@/components/QueryPlanView";
 import { SettingsModal } from "@/components/SettingsModal";
 import { SqlEditor } from "@/components/SqlEditor";
 import { ThemeModal } from "@/components/ThemeModal";
@@ -45,6 +47,7 @@ import {
   deleteSavedConnection,
   disconnectPostgres,
   executeQuery,
+  explainQuery,
   formatBytes,
   formatDuration,
   isTauriRuntime,
@@ -61,6 +64,7 @@ import {
   type AppSettings,
   type ColumnMeta,
   type ConnectionStatus,
+  type ExplainResult,
   type QueryHistoryEntry,
   type QueryStats,
   type RecentConnection,
@@ -124,6 +128,10 @@ export function App() {
   const [sql, setSql] = useState(INITIAL_SQL);
   const [scriptResults, setScriptResults] = useState<StatementResult[]>([]);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
+  const [explainResult, setExplainResult] = useState<ExplainResult | null>(null);
+  const [activeViewTab, setActiveViewTab] = useState<"results" | "plan">(
+    "results",
+  );
   const [columns, setColumns] = useState<ColumnMeta[]>([]);
   const [rows, setRows] = useState<unknown[][]>([]);
   const [stats, setStats] = useState<QueryStats | null>(null);
@@ -505,6 +513,27 @@ export function App() {
     if (isTauriRuntime()) {
       const updated = await updateSettings(nextSettings);
       setSettings(updated.settings);
+    }
+  };
+
+  const handleExplainQuery = async () => {
+    if (!isTauriRuntime()) {
+      setErrorMessage(
+        "EXPLAIN ANALYZE requires the Tauri desktop runtime (run `npm run tauri dev`).",
+      );
+      return;
+    }
+
+    setIsBusy(true);
+    setErrorMessage(null);
+    try {
+      const result = await explainQuery(sql);
+      setExplainResult(result);
+      setActiveViewTab("plan");
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsBusy(false);
     }
   };
 
@@ -939,15 +968,26 @@ export function App() {
                   ? `${activeTable.schema}.${activeTable.name}`
                   : "query_1.sql"}
               </span>
-              <button
-                type="button"
-                onClick={() => void handleRunQuery()}
-                disabled={isBusy}
-                className="flex items-center gap-1.5 rounded-md bg-accent px-3 py-1 text-xs font-semibold text-on-accent transition hover:opacity-90 disabled:opacity-50"
-              >
-                <Play className="h-3 w-3 fill-current" />
-                <span>{isBusy ? "Running..." : "Run Query"}</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleExplainQuery()}
+                  disabled={isBusy}
+                  className="flex items-center gap-1.5 rounded-md border border-subtle bg-app px-2.5 py-1 text-xs font-medium text-muted transition hover:border-accent hover:text-primary disabled:opacity-50"
+                >
+                  <GitFork className="h-3 w-3 text-accent-text" />
+                  <span>Explain</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRunQuery()}
+                  disabled={isBusy}
+                  className="flex items-center gap-1.5 rounded-md bg-accent px-3 py-1 text-xs font-semibold text-on-accent transition hover:opacity-90 disabled:opacity-50"
+                >
+                  <Play className="h-3 w-3 fill-current" />
+                  <span>{isBusy ? "Running..." : "Run Query"}</span>
+                </button>
+              </div>
             </div>
             <SqlEditor
               value={sql}
@@ -964,36 +1004,68 @@ export function App() {
             </div>
           )}
 
-          {/* Multi-Statement Result Tabs */}
-          {scriptResults.length > 1 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto border-b border-subtle bg-surface px-4 py-1.5 text-xs">
-              {scriptResults.map((res, idx) => {
-                const isSelected = idx === activeResultIndex;
-                const summary =
-                  res.columns.length > 0
-                    ? `${res.stats.rowCount} rows`
-                    : `${res.stats.affectedRows ?? 0} affected`;
-                return (
-                  <button
-                    key={res.statementIndex}
-                    type="button"
-                    onClick={() => selectScriptResult(scriptResults, idx)}
-                    className={`rounded px-2.5 py-0.5 font-medium transition ${
-                      isSelected
-                        ? "bg-accent-soft text-accent-text"
-                        : "text-muted hover:bg-elevated hover:text-primary"
-                    }`}
-                  >
-                    Result {res.statementIndex} ({summary})
-                  </button>
-                );
-              })}
+          {/* Results / Query Plan View Switcher */}
+          {(explainResult !== null || scriptResults.length > 1) && (
+            <div className="flex items-center justify-between gap-2 overflow-x-auto border-b border-subtle bg-surface px-4 py-1.5 text-xs">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveViewTab("results")}
+                  className={`rounded px-2.5 py-0.5 font-medium transition ${
+                    activeViewTab === "results"
+                      ? "bg-accent-soft text-accent-text"
+                      : "text-muted hover:bg-elevated hover:text-primary"
+                  }`}
+                >
+                  Results
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveViewTab("plan")}
+                  className={`flex items-center gap-1 rounded px-2.5 py-0.5 font-medium transition ${
+                    activeViewTab === "plan"
+                      ? "bg-accent-soft text-accent-text"
+                      : "text-muted hover:bg-elevated hover:text-primary"
+                  }`}
+                >
+                  <GitFork className="h-3 w-3" />
+                  <span>Query Plan</span>
+                </button>
+              </div>
+
+              {activeViewTab === "results" && scriptResults.length > 1 && (
+                <div className="flex items-center gap-1.5">
+                  {scriptResults.map((res, idx) => {
+                    const isSelected = idx === activeResultIndex;
+                    const summary =
+                      res.columns.length > 0
+                        ? `${res.stats.rowCount} rows`
+                        : `${res.stats.affectedRows ?? 0} affected`;
+                    return (
+                      <button
+                        key={res.statementIndex}
+                        type="button"
+                        onClick={() => selectScriptResult(scriptResults, idx)}
+                        className={`rounded px-2.5 py-0.5 font-medium transition ${
+                          isSelected
+                            ? "bg-accent-soft text-accent-text"
+                            : "text-muted hover:bg-elevated hover:text-primary"
+                        }`}
+                      >
+                        Result {res.statementIndex} ({summary})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
-          {/* Data Grid */}
+          {/* Data Grid or Query Plan Tree */}
           <section className="min-h-0 flex-1 overflow-auto bg-editor select-text">
-            {columns.length === 0 ? (
+            {activeViewTab === "plan" ? (
+              <QueryPlanView explainResult={explainResult} />
+            ) : columns.length === 0 ? (
               <div className="flex h-full items-center justify-center text-xs text-muted">
                 {stats?.affectedRows !== null && stats?.affectedRows !== undefined
                   ? `Command completed (${stats.affectedRows} rows affected).`
