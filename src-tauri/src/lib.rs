@@ -2,8 +2,9 @@ mod db;
 mod storage;
 
 use db::{
-    cancel_backend_query, commit_table_edits, connect_postgres, disconnect_postgres, execute_query,
-    explain_query, list_server_activity, list_ssh_keys, list_tables, query_table_page, PgState,
+    PgState, cancel_backend_query, commit_table_edits, connect_postgres, disconnect_postgres,
+    execute_query, explain_query, list_server_activity, list_ssh_keys, list_tables,
+    query_table_page,
 };
 use storage::{
     clear_query_history, delete_custom_theme, delete_saved_connection, load_app_data,
@@ -11,11 +12,11 @@ use storage::{
     save_custom_theme, save_sql_file, update_settings,
 };
 #[cfg(target_os = "macos")]
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-#[cfg(target_os = "macos")]
 use tauri::Emitter;
 #[cfg(target_os = "windows")]
 use tauri::Manager;
+#[cfg(target_os = "macos")]
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

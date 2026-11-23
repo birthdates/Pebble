@@ -8,6 +8,7 @@ export const DEFAULT_USER = "postgres";
 export const DEFAULT_DATABASE = "postgres";
 export const DEFAULT_PAGE_SIZE = 50;
 export const SLOW_QUERY_THRESHOLD_MS = 500;
+export const DEFAULT_EDITOR_FONT_SIZE = 13;
 export const DEFAULT_ACTIVE_THEME_ID = "pebble-dark";
 
 export type SslMode = "disable" | "prefer" | "require";
@@ -196,6 +197,7 @@ export interface AppSettings {
   defaultPageSize: number;
   slowQueryThresholdMs: number;
   autoRowSpacing?: boolean;
+  editorFontSize?: number;
   sidebarWidth?: number | null;
   editorHeight?: number | null;
   columnWidths?: Record<string, number>;

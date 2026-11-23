@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use native_tls::TlsConnector;
+use postgres_native_tls::MakeTlsConnector;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::State;
@@ -14,7 +15,6 @@ use tokio::sync::Mutex;
 use tokio::time::sleep;
 use tokio_postgres::types::Type;
 use tokio_postgres::{Client, Config, NoTls, Row, SimpleQueryMessage};
-use postgres_native_tls::MakeTlsConnector;
 use uuid::Uuid;
 
 const DEFAULT_HOST: &str = "localhost";
@@ -358,7 +358,12 @@ pub fn list_ssh_keys() -> Vec<String> {
         return Vec::new();
     };
 
-    let ignored = ["known_hosts", "known_hosts.old", "config", "authorized_keys"];
+    let ignored = [
+        "known_hosts",
+        "known_hosts.old",
+        "config",
+        "authorized_keys",
+    ];
     let mut keys: Vec<String> = entries
         .flatten()
         .filter_map(|entry| {
@@ -395,7 +400,9 @@ async fn start_ssh_tunnel(
     let mut cmd = Command::new("ssh");
     cmd.arg("-N")
         .arg("-L")
-        .arg(format!("127.0.0.1:{local_port}:{remote_pg_host}:{remote_pg_port}"))
+        .arg(format!(
+            "127.0.0.1:{local_port}:{remote_pg_host}:{remote_pg_port}"
+        ))
         .arg("-p")
         .arg(ssh_port.to_string())
         .arg("-o")
@@ -416,12 +423,7 @@ async fn start_ssh_tunnel(
         cmd.arg("-i").arg(expand_tilde(key_path));
     }
 
-    let destination = match ssh
-        .user
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    let destination = match ssh.user.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(ssh_user) => format!("{ssh_user}@{ssh_host}"),
         None => ssh_host.to_string(),
     };
@@ -852,7 +854,10 @@ pub async fn commit_table_edits(
         let set_clause = match edit.new_value {
             Some(val) => {
                 params.push(val);
-                format!("{} = CAST($1 AS {target_type})", quote_ident(&edit.column_name))
+                format!(
+                    "{} = CAST($1 AS {target_type})",
+                    quote_ident(&edit.column_name)
+                )
             }
             None => format!("{} = NULL", quote_ident(&edit.column_name)),
         };
@@ -995,17 +1000,18 @@ pub async fn execute_query(
 
     let total_row_count: usize = results.iter().map(|r| r.stats.row_count).sum();
     let total_byte_size: usize = results.iter().map(|r| r.stats.byte_size).sum();
-    let total_affected: u64 = results
-        .iter()
-        .filter_map(|r| r.stats.affected_rows)
-        .sum();
+    let total_affected: u64 = results.iter().filter_map(|r| r.stats.affected_rows).sum();
     let has_affected = results.iter().any(|r| r.stats.affected_rows.is_some());
 
     Ok(ScriptExecutionResult {
         results,
         stats: QueryStats {
             row_count: total_row_count,
-            affected_rows: if has_affected { Some(total_affected) } else { None },
+            affected_rows: if has_affected {
+                Some(total_affected)
+            } else {
+                None
+            },
             byte_size: total_byte_size,
             execution_time_ms,
         },
@@ -1058,7 +1064,9 @@ pub async fn explain_query(
 }
 
 #[tauri::command]
-pub async fn list_server_activity(state: State<'_, PgState>) -> Result<Vec<ActivitySession>, String> {
+pub async fn list_server_activity(
+    state: State<'_, PgState>,
+) -> Result<Vec<ActivitySession>, String> {
     let client = get_active_client(&state).await?;
 
     let rows = client

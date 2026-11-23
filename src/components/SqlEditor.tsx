@@ -13,6 +13,8 @@ interface SqlEditorProps {
   onRun: () => void;
   tables: TableInfo[];
   activeTable?: TableInfo | null;
+  fontSize?: number;
+  onChangeFontSize?: (nextSize: number) => void;
 }
 
 const pebbleEditorTheme = EditorView.theme({
@@ -44,7 +46,6 @@ const pebbleEditorTheme = EditorView.theme({
     color: "var(--text-muted)",
     borderRight: "1px solid var(--border-subtle)",
     fontFamily: "var(--font-mono)",
-    fontSize: "11px",
   },
   ".cm-activeLineGutter": {
     backgroundColor: "var(--bg-grid-row-hover)",
@@ -174,12 +175,29 @@ function buildSqlExtension(
   });
 }
 
+const MIN_FONT_SIZE = 10;
+const MAX_FONT_SIZE = 28;
+const DEFAULT_FONT_SIZE = 13;
+
+function buildFontSizeExtension(fontSize: number) {
+  return EditorView.theme({
+    ".cm-scroller": {
+      fontSize: `${fontSize}px`,
+    },
+    ".cm-gutters": {
+      fontSize: `${Math.max(10, fontSize - 2)}px`,
+    },
+  });
+}
+
 export function SqlEditor({
   value,
   onChange,
   onRun,
   tables,
   activeTable,
+  fontSize = DEFAULT_FONT_SIZE,
+  onChangeFontSize,
 }: SqlEditorProps) {
   const defaultTarget = resolveDefaultTarget(tables, activeTable, value);
   const defaultSchema = defaultTarget?.schema;
@@ -187,11 +205,16 @@ export function SqlEditor({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const sqlCompartmentRef = useRef(new Compartment());
+  const fontSizeCompartmentRef = useRef(new Compartment());
 
   const onChangeRef = useRef(onChange);
   const onRunRef = useRef(onRun);
+  const fontSizeRef = useRef(fontSize);
+  const onChangeFontSizeRef = useRef(onChangeFontSize);
   onChangeRef.current = onChange;
   onRunRef.current = onRun;
+  fontSizeRef.current = fontSize;
+  onChangeFontSizeRef.current = onChangeFontSize;
 
   useEffect(() => {
     if (!containerRef.current) {
@@ -207,12 +230,52 @@ export function SqlEditor({
         sqlCompartmentRef.current.of(
           buildSqlExtension(tables, defaultTarget),
         ),
+        fontSizeCompartmentRef.current.of(buildFontSizeExtension(fontSize)),
         Prec.highest(
           keymap.of([
             {
               key: "Mod-Enter",
               run: () => {
                 onRunRef.current();
+                return true;
+              },
+            },
+            {
+              key: "Mod-=",
+              run: () => {
+                const next = Math.min(MAX_FONT_SIZE, fontSizeRef.current + 1);
+                onChangeFontSizeRef.current?.(next);
+                return true;
+              },
+            },
+            {
+              key: "Mod-+",
+              run: () => {
+                const next = Math.min(MAX_FONT_SIZE, fontSizeRef.current + 1);
+                onChangeFontSizeRef.current?.(next);
+                return true;
+              },
+            },
+            {
+              key: "Shift-Mod-=",
+              run: () => {
+                const next = Math.min(MAX_FONT_SIZE, fontSizeRef.current + 1);
+                onChangeFontSizeRef.current?.(next);
+                return true;
+              },
+            },
+            {
+              key: "Mod--",
+              run: () => {
+                const next = Math.max(MIN_FONT_SIZE, fontSizeRef.current - 1);
+                onChangeFontSizeRef.current?.(next);
+                return true;
+              },
+            },
+            {
+              key: "Mod-0",
+              run: () => {
+                onChangeFontSizeRef.current?.(DEFAULT_FONT_SIZE);
                 return true;
               },
             },
@@ -356,6 +419,18 @@ export function SqlEditor({
       ),
     });
   }, [tables, defaultSchema, defaultTable]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) {
+      return;
+    }
+    view.dispatch({
+      effects: fontSizeCompartmentRef.current.reconfigure(
+        buildFontSizeExtension(fontSize),
+      ),
+    });
+  }, [fontSize]);
 
   return <div ref={containerRef} className="h-full w-full select-text" />;
 }

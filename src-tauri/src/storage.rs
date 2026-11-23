@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
-use crate::db::{SslMode, SshTunnelConfig};
+use crate::db::{SshTunnelConfig, SslMode};
 
 const APP_DATA_FILENAME: &str = "pebble_data.json";
 const MAX_RECENT_CONNECTIONS: usize = 8;
@@ -123,6 +123,10 @@ fn default_auto_row_spacing() -> bool {
     true
 }
 
+fn default_editor_font_size() -> u32 {
+    13
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -133,6 +137,8 @@ pub struct AppSettings {
     pub slow_query_threshold_ms: f64,
     #[serde(default = "default_auto_row_spacing")]
     pub auto_row_spacing: bool,
+    #[serde(default = "default_editor_font_size")]
+    pub editor_font_size: u32,
     #[serde(default)]
     pub sidebar_width: Option<u32>,
     #[serde(default)]
@@ -149,6 +155,7 @@ impl Default for AppSettings {
             default_page_size: DEFAULT_PAGE_SIZE,
             slow_query_threshold_ms: DEFAULT_SLOW_QUERY_THRESHOLD_MS,
             auto_row_spacing: true,
+            editor_font_size: 13,
             sidebar_width: None,
             editor_height: None,
             column_widths: std::collections::HashMap::new(),
@@ -228,8 +235,7 @@ fn app_data_file_path(app: &AppHandle) -> Result<PathBuf, String> {
         .path()
         .app_data_dir()
         .map_err(|e| format!("Failed to resolve app data directory: {e}"))?;
-    fs::create_dir_all(&dir)
-        .map_err(|e| format!("Failed to create app data directory: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create app data directory: {e}"))?;
     Ok(dir.join(APP_DATA_FILENAME))
 }
 
@@ -238,21 +244,19 @@ fn read_app_data_from_disk(app: &AppHandle) -> Result<AppData, String> {
     if !path.exists() {
         return Ok(AppData::default());
     }
-    let raw = fs::read_to_string(&path)
-        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    let raw =
+        fs::read_to_string(&path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
     if raw.trim().is_empty() {
         return Ok(AppData::default());
     }
-    serde_json::from_str(&raw)
-        .map_err(|e| format!("Failed to parse {}: {e}", path.display()))
+    serde_json::from_str(&raw).map_err(|e| format!("Failed to parse {}: {e}", path.display()))
 }
 
 fn write_app_data_to_disk(app: &AppHandle, data: &AppData) -> Result<(), String> {
     let path = app_data_file_path(app)?;
     let serialized = serde_json::to_string_pretty(data)
         .map_err(|e| format!("Failed to serialize app data: {e}"))?;
-    fs::write(&path, serialized)
-        .map_err(|e| format!("Failed to write {}: {e}", path.display()))
+    fs::write(&path, serialized).map_err(|e| format!("Failed to write {}: {e}", path.display()))
 }
 
 #[tauri::command]
@@ -261,15 +265,15 @@ pub fn load_app_data(app: AppHandle) -> Result<AppData, String> {
 }
 
 #[tauri::command]
-pub fn save_connection(
-    app: AppHandle,
-    connection: SaveConnectionInput,
-) -> Result<AppData, String> {
+pub fn save_connection(app: AppHandle, connection: SaveConnectionInput) -> Result<AppData, String> {
     let mut data = read_app_data_from_disk(&app)?;
     let now = Utc::now().to_rfc3339();
     let trimmed_name = connection.name.trim();
     let display_name = if trimmed_name.is_empty() {
-        format!("{}:{}/{}", connection.host, connection.port, connection.database)
+        format!(
+            "{}:{}/{}",
+            connection.host, connection.port, connection.database
+        )
     } else {
         trimmed_name.to_string()
     };
@@ -322,7 +326,10 @@ pub fn record_recent_connection(
 ) -> Result<AppData, String> {
     let mut data = read_app_data_from_disk(&app)?;
     let now = Utc::now().to_rfc3339();
-    let label = format!("{}:{}/{}", connection.host, connection.port, connection.database);
+    let label = format!(
+        "{}:{}/{}",
+        connection.host, connection.port, connection.database
+    );
 
     data.recent_connections.retain(|c| {
         !(c.host == connection.host
@@ -387,10 +394,7 @@ pub fn delete_custom_theme(app: AppHandle, id: String) -> Result<AppData, String
 }
 
 #[tauri::command]
-pub fn record_query_history(
-    app: AppHandle,
-    entry: QueryHistoryInput,
-) -> Result<AppData, String> {
+pub fn record_query_history(app: AppHandle, entry: QueryHistoryInput) -> Result<AppData, String> {
     let mut data = read_app_data_from_disk(&app)?;
     let now = Utc::now().to_rfc3339();
 
@@ -452,8 +456,7 @@ pub async fn open_sql_file() -> Result<Option<SqlFilePayload>, String> {
     };
 
     let path = file.path().to_path_buf();
-    let bytes = fs::read(&path)
-        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    let bytes = fs::read(&path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
     let content = String::from_utf8(bytes)
         .map_err(|e| format!("File {} is not valid UTF-8: {e}", path.display()))?;
     let name = path

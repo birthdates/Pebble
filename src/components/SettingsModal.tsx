@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { RotateCcw, Settings, X } from "lucide-react";
 import {
+  DEFAULT_EDITOR_FONT_SIZE,
   DEFAULT_PAGE_SIZE,
   SLOW_QUERY_THRESHOLD_MS,
   type AppSettings,
@@ -20,6 +21,10 @@ const MIN_SLOW_MS = 50;
 const MAX_SLOW_MS = 30000;
 const SLOW_MS_PRESETS = [100, 250, 500, 1000, 2500];
 
+const MIN_EDITOR_FONT_SIZE = 10;
+const MAX_EDITOR_FONT_SIZE = 28;
+const EDITOR_FONT_SIZE_PRESETS = [11, 12, 13, 14, 16, 18];
+
 export function SettingsModal({
   settings,
   onSave,
@@ -31,6 +36,9 @@ export function SettingsModal({
   const [slowThresholdInput, setSlowThresholdInput] = useState(
     String(settings.slowQueryThresholdMs),
   );
+  const [editorFontSizeInput, setEditorFontSizeInput] = useState(
+    String(settings.editorFontSize ?? DEFAULT_EDITOR_FONT_SIZE),
+  );
   const [autoRowSpacing, setAutoRowSpacing] = useState(
     settings.autoRowSpacing ?? true,
   );
@@ -40,6 +48,7 @@ export function SettingsModal({
   const handleResetDefaults = () => {
     setPageSizeInput(String(DEFAULT_PAGE_SIZE));
     setSlowThresholdInput(String(SLOW_QUERY_THRESHOLD_MS));
+    setEditorFontSizeInput(String(DEFAULT_EDITOR_FONT_SIZE));
     setAutoRowSpacing(true);
     setValidationError(null);
   };
@@ -69,6 +78,18 @@ export function SettingsModal({
       return;
     }
 
+    const parsedFontSize = Number.parseInt(editorFontSizeInput, 10);
+    if (
+      Number.isNaN(parsedFontSize) ||
+      parsedFontSize < MIN_EDITOR_FONT_SIZE ||
+      parsedFontSize > MAX_EDITOR_FONT_SIZE
+    ) {
+      setValidationError(
+        `Editor font size must be between ${MIN_EDITOR_FONT_SIZE} px and ${MAX_EDITOR_FONT_SIZE} px.`,
+      );
+      return;
+    }
+
     setIsSaving(true);
     setValidationError(null);
     try {
@@ -76,6 +97,7 @@ export function SettingsModal({
         ...settings,
         defaultPageSize: parsedPageSize,
         slowQueryThresholdMs: parsedSlowMs,
+        editorFontSize: parsedFontSize,
         autoRowSpacing,
       });
       onClose();
@@ -181,6 +203,46 @@ export function SettingsModal({
                   }`}
                 >
                   {preset} ms
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Editor Font Size */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="pebble-editor-font-size"
+                className="font-semibold text-primary"
+              >
+                SQL Editor Font Size (px)
+              </label>
+              <span className="text-[11px] text-muted">
+                {MIN_EDITOR_FONT_SIZE}–{MAX_EDITOR_FONT_SIZE} px (Cmd/Ctrl + / -)
+              </span>
+            </div>
+            <input
+              id="pebble-editor-font-size"
+              type="number"
+              min={MIN_EDITOR_FONT_SIZE}
+              max={MAX_EDITOR_FONT_SIZE}
+              value={editorFontSizeInput}
+              onChange={(e) => setEditorFontSizeInput(e.target.value)}
+              className="rounded border border-subtle bg-app px-3 py-1.5 font-mono text-primary outline-none focus:border-accent"
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {EDITOR_FONT_SIZE_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setEditorFontSizeInput(String(preset))}
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                    editorFontSizeInput === String(preset)
+                      ? "bg-accent-soft text-accent-text"
+                      : "border border-subtle bg-app text-muted hover:text-primary"
+                  }`}
+                >
+                  {preset} px
                 </button>
               ))}
             </div>

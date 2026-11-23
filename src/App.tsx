@@ -95,6 +95,7 @@ import {
   connectPostgres,
   DEFAULT_ACTIVE_THEME_ID,
   DEFAULT_DATABASE,
+  DEFAULT_EDITOR_FONT_SIZE,
   DEFAULT_HOST,
   DEFAULT_PAGE_SIZE,
   DEFAULT_PORT,
@@ -143,6 +144,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultPageSize: DEFAULT_PAGE_SIZE,
   slowQueryThresholdMs: SLOW_QUERY_THRESHOLD_MS,
   autoRowSpacing: true,
+  editorFontSize: DEFAULT_EDITOR_FONT_SIZE,
 };
 
 function formatCellValue(value: unknown): string {
@@ -1990,6 +1992,10 @@ export function App() {
                 onRun={() => void handleRunQuery()}
                 tables={tables}
                 activeTable={activeTable}
+                fontSize={settings.editorFontSize ?? DEFAULT_EDITOR_FONT_SIZE}
+                onChangeFontSize={(nextSize) =>
+                  persistLayoutSettings({ editorFontSize: nextSize })
+                }
               />
             </div>
           </section>
