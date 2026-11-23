@@ -1,17 +1,22 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Activity,
   Bookmark,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Copy,
   Download,
+  FolderOpen,
   GitFork,
   HardDrive,
   History,
   KeyRound,
   Loader2,
   Lock,
+  Minus,
   Moon,
   Palette,
   Play,
@@ -21,25 +26,48 @@ import {
   Rows3,
   Settings,
   Shield,
+  Square,
   Sun,
   Table2,
   X,
 } from "lucide-react";
 import pebbleLogo from "@/assets/logo.svg";
-import {
-  CellInspectorDrawer,
-  type InspectedCell,
-} from "@/components/CellInspectorDrawer";
-import { QueryHistoryDrawer } from "@/components/QueryHistoryDrawer";
+import type { InspectedCell } from "@/components/CellInspectorDrawer";
 import { QueryPlanView } from "@/components/QueryPlanView";
-import { ServerActivityModal } from "@/components/ServerActivityModal";
-import { SettingsModal } from "@/components/SettingsModal";
+import { Select } from "@/components/Select";
 import { SqlEditor } from "@/components/SqlEditor";
-import {
-  StagedEditsModal,
-  type StagedEdit,
-} from "@/components/StagedEditsModal";
-import { ThemeModal } from "@/components/ThemeModal";
+import type { StagedEdit } from "@/components/StagedEditsModal";
+
+const CellInspectorDrawer = lazy(() =>
+  import("@/components/CellInspectorDrawer").then((m) => ({
+    default: m.CellInspectorDrawer,
+  })),
+);
+const QueryHistoryDrawer = lazy(() =>
+  import("@/components/QueryHistoryDrawer").then((m) => ({
+    default: m.QueryHistoryDrawer,
+  })),
+);
+const ServerActivityModal = lazy(() =>
+  import("@/components/ServerActivityModal").then((m) => ({
+    default: m.ServerActivityModal,
+  })),
+);
+const SettingsModal = lazy(() =>
+  import("@/components/SettingsModal").then((m) => ({
+    default: m.SettingsModal,
+  })),
+);
+const StagedEditsModal = lazy(() =>
+  import("@/components/StagedEditsModal").then((m) => ({
+    default: m.StagedEditsModal,
+  })),
+);
+const ThemeModal = lazy(() =>
+  import("@/components/ThemeModal").then((m) => ({
+    default: m.ThemeModal,
+  })),
+);
 import {
   buildExportFilename,
   downloadTextFile,
@@ -160,6 +188,11 @@ export function App() {
   const clickTimerRef = useRef<number | null>(null);
 
   const [sql, setSql] = useState(INITIAL_SQL);
+  const [scriptFilename, setScriptFilename] = useState<string | null>(null);
+  const openScriptInputRef = useRef<HTMLInputElement>(null);
+  const isWindowsTauri =
+    isTauriRuntime() && navigator.userAgent.includes("Windows");
+  const [isWindowMaximized, setIsWindowMaximized] = useState(false);
   const [scriptResults, setScriptResults] = useState<StatementResult[]>([]);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const [explainResult, setExplainResult] = useState<ExplainResult | null>(null);
@@ -256,6 +289,71 @@ export function App() {
       });
     }
   };
+
+  const triggerOpenScriptFile = useCallback(() => {
+    openScriptInputRef.current?.click();
+  }, []);
+
+  const handleScriptFileChange = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const content = await file.text();
+      setSql(content);
+      setActiveTable(null);
+      setPrimaryKeyColumns([]);
+      setStagedEdits([]);
+      setEditingCell(null);
+      setScriptFilename(file.name);
+      setErrorMessage(null);
+    } catch (err) {
+      setErrorMessage(`Failed to open script file: ${String(err)}`);
+    }
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "o") {
+        event.preventDefault();
+        triggerOpenScriptFile();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [triggerOpenScriptFile]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlistenMenu: (() => void) | undefined;
+    void listen("menu-open-script", () => {
+      triggerOpenScriptFile();
+    }).then((unlisten) => {
+      unlistenMenu = unlisten;
+    });
+    return () => {
+      unlistenMenu?.();
+    };
+  }, [triggerOpenScriptFile]);
+
+  useEffect(() => {
+    if (!isWindowsTauri) return;
+    const appWindow = getCurrentWindow();
+    let unlistenResize: (() => void) | undefined;
+    void appWindow.isMaximized().then(setIsWindowMaximized);
+    void appWindow
+      .onResized(async () => {
+        setIsWindowMaximized(await appWindow.isMaximized());
+      })
+      .then((unlisten) => {
+        unlistenResize = unlisten;
+      });
+    return () => {
+      unlistenResize?.();
+    };
+  }, [isWindowsTauri]);
 
   const startSidebarResize = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -840,7 +938,10 @@ export function App() {
   return (
     <div className="flex h-screen w-screen flex-col bg-app text-primary select-none">
       {/* Top Toolbar */}
-      <header className="flex h-11 items-center justify-between border-b border-subtle bg-app px-4">
+      <header
+        data-tauri-drag-region={isWindowsTauri ? true : undefined}
+        className="flex h-11 items-center justify-between border-b border-subtle bg-app px-4"
+      >
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
             <img
@@ -848,8 +949,8 @@ export function App() {
               alt="Pebble logo"
               className="h-5 w-5 rounded-sm object-contain"
             />
-            <span className="font-display text-base font-semibold lowercase tracking-tight">
-              pebble
+            <span className="font-display text-base font-semibold tracking-tight">
+              Pebble
             </span>
           </div>
 
@@ -957,6 +1058,43 @@ export function App() {
             <Settings className="h-3.5 w-3.5 text-accent-text" />
             <span>Settings</span>
           </button>
+          {isWindowsTauri && (
+            <div className="ml-2 flex items-center gap-1 border-l border-subtle pl-2">
+              <button
+                type="button"
+                onClick={() => void getCurrentWindow().minimize()}
+                aria-label="Minimize window"
+                title="Minimize"
+                className="flex h-7 w-7 items-center justify-center rounded text-muted transition hover:bg-elevated hover:text-primary"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void getCurrentWindow().toggleMaximize()}
+                aria-label={
+                  isWindowMaximized ? "Restore window" : "Maximize window"
+                }
+                title={isWindowMaximized ? "Restore" : "Maximize"}
+                className="flex h-7 w-7 items-center justify-center rounded text-muted transition hover:bg-elevated hover:text-primary"
+              >
+                {isWindowMaximized ? (
+                  <Copy className="h-3 w-3" />
+                ) : (
+                  <Square className="h-3 w-3" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => void getCurrentWindow().close()}
+                aria-label="Close window"
+                title="Close"
+                className="flex h-7 w-7 items-center justify-center rounded text-muted transition hover:bg-error hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
@@ -1104,18 +1242,20 @@ export function App() {
                 className="w-26 rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
               />
             </label>
-            <label className="flex flex-col gap-1">
+            <div className="flex flex-col gap-1">
               <span className="text-[11px] text-muted">SSL Mode</span>
-              <select
+              <Select<SslMode>
                 value={sslMode}
-                onChange={(e) => setSslMode(e.target.value as SslMode)}
-                className="rounded border border-subtle bg-app px-2 py-1 text-primary outline-none focus:border-accent"
-              >
-                <option value="disable">disable</option>
-                <option value="prefer">prefer</option>
-                <option value="require">require</option>
-              </select>
-            </label>
+                ariaLabel="SSL Mode"
+                options={[
+                  { value: "disable", label: "disable" },
+                  { value: "prefer", label: "prefer" },
+                  { value: "require", label: "require" },
+                ]}
+                onChange={setSslMode}
+                className="w-24"
+              />
+            </div>
             <button
               type="button"
               onClick={() => setSshEnabled((prev) => !prev)}
@@ -1199,23 +1339,23 @@ export function App() {
                 </datalist>
               </label>
               {sshKeys.length > 0 && (
-                <label className="flex flex-col gap-1">
+                <div className="flex flex-col gap-1">
                   <span className="text-[11px] text-muted">
                     Detected ~/.ssh Keys
                   </span>
-                  <select
+                  <Select
                     value={sshKeys.includes(sshKeyPath) ? sshKeyPath : ""}
-                    onChange={(e) => setSshKeyPath(e.target.value)}
-                    className="rounded border border-subtle bg-app px-2 py-1 font-mono text-[11px] text-primary outline-none focus:border-accent"
-                  >
-                    <option value="">Use ssh-agent / default</option>
-                    {sshKeys.map((key) => (
-                      <option key={key} value={key}>
-                        {key}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    ariaLabel="Detected SSH Keys"
+                    options={[
+                      { value: "", label: "Use ssh-agent / default" },
+                      ...sshKeys.map((key) => ({ value: key, label: key })),
+                    ]}
+                    onChange={setSshKeyPath}
+                    className="w-56"
+                    triggerClassName="font-mono text-[11px]"
+                    menuClassName="font-mono text-[11px]"
+                  />
+                </div>
               )}
             </div>
           )}
@@ -1316,9 +1456,25 @@ export function App() {
               <span className="text-xs font-medium text-accent-text">
                 {activeTable
                   ? `${activeTable.schema}.${activeTable.name}`
-                  : "query_1.sql"}
+                  : (scriptFilename ?? "query_1.sql")}
               </span>
               <div className="flex items-center gap-2">
+                <input
+                  ref={openScriptInputRef}
+                  type="file"
+                  accept=".sql,.txt,text/plain"
+                  onChange={(e) => void handleScriptFileChange(e)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={triggerOpenScriptFile}
+                  title="Open SQL script file (Cmd/Ctrl+O)"
+                  className="flex items-center gap-1 rounded-md border border-subtle bg-app px-2 py-1 text-xs font-medium text-muted transition hover:border-accent hover:text-primary"
+                >
+                  <FolderOpen className="h-3 w-3 text-accent-text" />
+                  <span>Open SQL</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => handleExport("csv")}
@@ -1741,71 +1897,73 @@ export function App() {
         </main>
       </div>
 
-      {showThemeModal && (
-        <ThemeModal
-          activeThemeId={settings.activeThemeId}
-          customThemes={customThemes}
-          onSelectTheme={(theme) => void applyAndPersistTheme(theme)}
-          onSaveCustomTheme={handleSaveCustomTheme}
-          onDeleteCustomTheme={handleDeleteCustomTheme}
-          onClose={() => setShowThemeModal(false)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {showThemeModal && (
+          <ThemeModal
+            activeThemeId={settings.activeThemeId}
+            customThemes={customThemes}
+            onSelectTheme={(theme) => void applyAndPersistTheme(theme)}
+            onSaveCustomTheme={handleSaveCustomTheme}
+            onDeleteCustomTheme={handleDeleteCustomTheme}
+            onClose={() => setShowThemeModal(false)}
+          />
+        )}
 
-      {showHistoryDrawer && (
-        <QueryHistoryDrawer
-          entries={queryHistory}
-          slowQueryThresholdMs={settings.slowQueryThresholdMs}
-          onLoadSql={(nextSql) => setSql(nextSql)}
-          onRunSql={(nextSql) => {
-            setSql(nextSql);
-            setShowHistoryDrawer(false);
-            void handleRunQuery(nextSql);
-          }}
-          onClearHistory={handleClearHistory}
-          onClose={() => setShowHistoryDrawer(false)}
-        />
-      )}
+        {showHistoryDrawer && (
+          <QueryHistoryDrawer
+            entries={queryHistory}
+            slowQueryThresholdMs={settings.slowQueryThresholdMs}
+            onLoadSql={(nextSql) => setSql(nextSql)}
+            onRunSql={(nextSql) => {
+              setSql(nextSql);
+              setShowHistoryDrawer(false);
+              void handleRunQuery(nextSql);
+            }}
+            onClearHistory={handleClearHistory}
+            onClose={() => setShowHistoryDrawer(false)}
+          />
+        )}
 
-      {showSettingsModal && (
-        <SettingsModal
-          settings={settings}
-          onSave={handleSaveSettings}
-          onClose={() => setShowSettingsModal(false)}
-        />
-      )}
+        {showSettingsModal && (
+          <SettingsModal
+            settings={settings}
+            onSave={handleSaveSettings}
+            onClose={() => setShowSettingsModal(false)}
+          />
+        )}
 
-      {showActivityModal && (
-        <ServerActivityModal
-          slowQueryThresholdMs={settings.slowQueryThresholdMs}
-          onClose={() => setShowActivityModal(false)}
-        />
-      )}
+        {showActivityModal && (
+          <ServerActivityModal
+            slowQueryThresholdMs={settings.slowQueryThresholdMs}
+            onClose={() => setShowActivityModal(false)}
+          />
+        )}
 
-      {inspectedCell && (
-        <CellInspectorDrawer
-          cell={inspectedCell}
-          onClose={() => setInspectedCell(null)}
-        />
-      )}
+        {inspectedCell && (
+          <CellInspectorDrawer
+            cell={inspectedCell}
+            onClose={() => setInspectedCell(null)}
+          />
+        )}
 
-      {showStagedModal && activeTable && (
-        <StagedEditsModal
-          schema={activeTable.schema}
-          table={activeTable.name}
-          edits={stagedEdits}
-          isCommitting={isCommittingEdits}
-          onRemoveEdit={(id) =>
-            setStagedEdits((prev) => prev.filter((e) => e.id !== id))
-          }
-          onDiscardAll={() => {
-            setStagedEdits([]);
-            setShowStagedModal(false);
-          }}
-          onCommit={handleCommitStagedEdits}
-          onClose={() => setShowStagedModal(false)}
-        />
-      )}
+        {showStagedModal && activeTable && (
+          <StagedEditsModal
+            schema={activeTable.schema}
+            table={activeTable.name}
+            edits={stagedEdits}
+            isCommitting={isCommittingEdits}
+            onRemoveEdit={(id) =>
+              setStagedEdits((prev) => prev.filter((e) => e.id !== id))
+            }
+            onDiscardAll={() => {
+              setStagedEdits([]);
+              setShowStagedModal(false);
+            }}
+            onCommit={handleCommitStagedEdits}
+            onClose={() => setShowStagedModal(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

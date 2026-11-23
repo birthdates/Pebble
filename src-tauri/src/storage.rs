@@ -267,22 +267,21 @@ pub fn save_connection(
         trimmed_name.to_string()
     };
 
-    if let Some(existing_id) = connection.id {
-        if let Some(item) = data
+    if let Some(existing_id) = connection.id
+        && let Some(item) = data
             .saved_connections
             .iter_mut()
             .find(|c| c.id == existing_id)
-        {
-            item.name = display_name;
-            item.host = connection.host;
-            item.port = connection.port;
-            item.user = connection.user;
-            item.database = connection.database;
-            item.ssl_mode = connection.ssl_mode;
-            item.ssh_tunnel = connection.ssh_tunnel;
-            write_app_data_to_disk(&app, &data)?;
-            return Ok(data);
-        }
+    {
+        item.name = display_name;
+        item.host = connection.host;
+        item.port = connection.port;
+        item.user = connection.user;
+        item.database = connection.database;
+        item.ssl_mode = connection.ssl_mode;
+        item.ssh_tunnel = connection.ssh_tunnel;
+        write_app_data_to_disk(&app, &data)?;
+        return Ok(data);
     }
 
     data.saved_connections.push(SavedConnection {

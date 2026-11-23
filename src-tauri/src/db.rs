@@ -330,10 +330,10 @@ async fn stop_ssh_tunnel(state: &State<'_, PgState>) {
 }
 
 fn expand_tilde(raw_path: &str) -> String {
-    if let Some(stripped) = raw_path.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
-            return format!("{home}/{stripped}");
-        }
+    if let Some(stripped) = raw_path.strip_prefix("~/")
+        && let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE"))
+    {
+        return format!("{home}/{stripped}");
     }
     raw_path.to_string()
 }
@@ -415,7 +415,8 @@ async fn start_ssh_tunnel(
         Some(ssh_user) => format!("{ssh_user}@{ssh_host}"),
         None => ssh_host.to_string(),
     };
-    cmd.arg(destination)
+    cmd.arg("--")
+        .arg(destination)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

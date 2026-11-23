@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Check, Copy, Palette, Plus, Trash2, X } from "lucide-react";
+import { Select } from "@/components/Select";
 import {
   applyThemeToDocument,
   BUILTIN_THEMES,
@@ -225,24 +226,27 @@ export function ThemeModal({
                       className="w-56 rounded border border-subtle bg-surface px-2.5 py-1 text-primary outline-none focus:border-accent"
                     />
                   </label>
-                  <label className="flex flex-col gap-1 text-xs">
+                  <div className="flex flex-col gap-1 text-xs">
                     <span className="text-[11px] text-muted">Base Mode</span>
-                    <select
+                    <Select<"dark" | "light">
                       value={draft.mode}
-                      onChange={(e) => {
+                      ariaLabel="Base Mode"
+                      options={[
+                        { value: "dark", label: "Dark" },
+                        { value: "light", label: "Light" },
+                      ]}
+                      onChange={(mode) => {
                         const next = {
                           ...draft,
-                          mode: e.target.value as "dark" | "light",
+                          mode,
                         };
                         setDraft(next);
                         applyThemeToDocument(next);
                       }}
-                      className="rounded border border-subtle bg-surface px-2.5 py-1 text-primary outline-none focus:border-accent"
-                    >
-                      <option value="dark">Dark</option>
-                      <option value="light">Light</option>
-                    </select>
-                  </label>
+                      className="w-28"
+                      triggerClassName="bg-surface"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2">
